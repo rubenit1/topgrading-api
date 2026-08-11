@@ -148,6 +148,7 @@ builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<JwtService>();
 builder.Services.AddScoped<AuthRepo>();
 builder.Services.AddScoped<AppUserRepo>();
+builder.Services.AddScoped<CatalogRepo>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

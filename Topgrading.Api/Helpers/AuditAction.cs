@@ -18,6 +18,15 @@ public static class AuditAction
     public const string UserCreated            = "USER_CREATED";
     public const string UserUpdated            = "USER_UPDATED";
     public const string UserDeactivated        = "USER_DEACTIVATED";
+    public const string CompetencyCreated      = "COMPETENCY_CREATED";
+    public const string CompetencyUpdated      = "COMPETENCY_UPDATED";
+    public const string CompetencyDeactivated  = "COMPETENCY_DEACTIVATED";
+    public const string CompetencyReactivated  = "COMPETENCY_REACTIVATED";
+    public const string QuestionCreated        = "QUESTION_CREATED";
+    public const string QuestionUpdated        = "QUESTION_UPDATED";
+    public const string QuestionDeactivated    = "QUESTION_DEACTIVATED";
+    public const string TemplateUpdated        = "TEMPLATE_UPDATED";
+    public const string TemplateCompetenciesSet = "TEMPLATE_COMPETENCIES_SET";
 }
 
 /// <summary>
@@ -38,5 +47,8 @@ public static class RevokeReason
 /// <summary>Entity names used in <c>audit_event.entity_name</c>.</summary>
 public static class AuditEntity
 {
-    public const string AppUser = "app_user";
+    public const string AppUser            = "app_user";
+    public const string Competency         = "competency";
+    public const string CompetencyQuestion = "competency_question";
+    public const string PositionTemplate   = "position_template";
 }

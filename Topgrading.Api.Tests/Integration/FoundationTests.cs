@@ -169,12 +169,15 @@ public sealed class FoundationTests
     {
         using var connection = _fixture.OpenConnection();
 
-        Assert.Equal(50, connection.QuerySingle<int>("SELECT count(*) FROM competency"));
+        // Scoped to the seeded numbering: catalogue tests in this collection add competencies.
+        Assert.Equal(50, connection.QuerySingle<int>(
+            "SELECT count(*) FROM competency WHERE number BETWEEN 1 AND 50"));
 
         var perCategory = connection.Query<(string Name, long Total)>(
             @"SELECT cc.name, count(*) AS total
                 FROM competency c
                 JOIN competency_category cc ON cc.id = c.category_id
+               WHERE c.number BETWEEN 1 AND 50
                GROUP BY cc.name, cc.sort_order
                ORDER BY cc.sort_order").ToList();
 
@@ -188,11 +191,13 @@ public sealed class FoundationTests
     {
         using var connection = _fixture.OpenConnection();
 
+        // Scoped to the seeded numbering: catalogue tests attach their own competencies here.
         var total = connection.QuerySingle<int>(
             @"SELECT count(*)
                 FROM position_template_competency ptc
                 JOIN position_template pt ON pt.id = ptc.position_template_id
-               WHERE pt.code = 'EXECUTIVE'");
+                JOIN competency c ON c.id = ptc.competency_id
+               WHERE pt.code = 'EXECUTIVE' AND c.number BETWEEN 1 AND 50");
 
         Assert.Equal(29, total);
     }
