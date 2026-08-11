@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: topgrading-db
+    environment:
+      POSTGRES_USER: topgrading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devonly}
+      POSTGRES_DB: topgrading
+    ports:
+      - "5433:5432"          # 5433 to avoid clashing with a local Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U topgrading -d topgrading"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Runs once and exits. `docker compose up flyway` to re-apply after adding scripts.
+  flyway:
+    image: flyway/flyway:11-alpine
+    container_name: topgrading-flyway
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./db/migration:/flyway/sql:ro
+    command: >
+      -url=jdbc:postgresql://db:5432/topgrading
+      -user=topgrading
+      -password=${POSTGRES_PASSWORD:-devonly}
+      -connectRetries=10
+      -baselineOnMigrate=true
+      migrate
+
+volumes:
+  pgdata:

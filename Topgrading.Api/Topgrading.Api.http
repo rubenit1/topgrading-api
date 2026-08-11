@@ -1,0 +1,35 @@
+@host = http://localhost:5010
+
+### Liveness
+GET {{host}}/health
+
+### Login
+# @name login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "admin@assertive.gt", "password": "" }
+
+### Refresh (uses the __Host-refresh_token cookie from the login response)
+POST {{host}}/api/auth/refresh
+
+### Change password
+POST {{host}}/api/auth/change-password
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{ "currentPassword": "", "newPassword": "" }
+
+### Forgot password
+POST {{host}}/api/auth/forgot-password
+Content-Type: application/json
+
+{ "email": "admin@assertive.gt" }
+
+### List staff users
+GET {{host}}/api/user
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### Logout
+POST {{host}}/api/auth/logout
+Authorization: Bearer {{login.response.body.accessToken}}

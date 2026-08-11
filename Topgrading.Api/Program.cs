@@ -1,0 +1,200 @@
+using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.IdentityModel.Tokens;
+using Topgrading.Api.Helpers;
+using Topgrading.Api.Middleware;
+using Topgrading.Api.Repositories;
+using Topgrading.Api.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Dapper maps monthly_salary -> MonthlySalary without aliasing every column.
+Dapper.DefaultTypeMap.MatchNamesWithUnderscores = true;
+
+// The form is plain text; cap the body so a flood costs the rate limiter, not the database.
+builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 256 * 1024);
+
+// ---------------------------------------------------------------- forwarded headers
+// Behind a proxy/CDN every request would otherwise carry the proxy's IP: the rate limiter
+// would see one partition for the whole world. Only headers from known proxies are honoured —
+// an open configuration would let anyone spoof X-Forwarded-For and evade the limiter.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Clear();
+    options.KnownNetworks.Clear();
+
+    foreach (var proxy in builder.Configuration.GetSection("Network:KnownProxies").Get<string[]>() ?? [])
+    {
+        if (System.Net.IPAddress.TryParse(proxy, out var address)) options.KnownProxies.Add(address);
+    }
+});
+
+// ---------------------------------------------------------------- authentication
+var jwt = builder.Configuration.GetSection("Jwt");
+var signingKey = jwt["Key"];
+if (string.IsNullOrWhiteSpace(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
+{
+    // Empty-but-present must fail too, and HMAC-SHA256 needs at least 256 bits of key.
+    throw new InvalidOperationException(
+        "Jwt:Key is missing or shorter than 32 bytes. Use User Secrets in development "
+        + "or an environment variable in production.");
+}
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer           = true,
+            ValidateAudience         = true,
+            ValidateLifetime         = true,
+            ValidateIssuerSigningKey = true,
+            RequireSignedTokens      = true,
+            // Pinning the algorithm kills the whole algorithm-confusion class up front.
+            ValidAlgorithms          = [SecurityAlgorithms.HmacSha256],
+            ValidIssuer              = jwt["Issuer"],
+            ValidAudience            = jwt["Audience"],
+            IssuerSigningKey         = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
+            ClockSkew                = TimeSpan.FromSeconds(jwt.GetValue("ClockSkewSeconds", 30))
+        };
+    });
+
+// ---------------------------------------------------------------- authorization
+builder.Services.AddAuthorizationBuilder()
+    // Deny by default: anything without an explicit policy still demands a valid token.
+    .SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build())
+    .AddPolicy(AuthPolicy.AdminOnly,     p => p.RequireRole(RoleCode.Admin))
+    .AddPolicy(AuthPolicy.Staff,         p => p.RequireRole(RoleCode.Admin, RoleCode.Recruiter))
+    .AddPolicy(AuthPolicy.CandidateOnly, p => p.RequireRole(RoleCode.Candidate));
+
+// ---------------------------------------------------------------- rate limiting
+// Complementary to the per-account lockout held in the database, which survives restarts.
+var rateLimit = builder.Configuration.GetSection("RateLimit");
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    // Safety net: every route, including ones that forget to opt in.
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ClientKey(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimit.GetValue("GlobalPermitLimit", 300),
+                Window      = TimeSpan.FromMinutes(rateLimit.GetValue("WindowMinutes", 1))
+            }));
+
+    // Tighter budget for the anonymous surface: login, refresh, forgot/reset password.
+    options.AddPolicy(RateLimitPolicy.Auth, context => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: ClientKey(context),
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = rateLimit.GetValue("AuthPermitLimit", 10),
+            Window      = TimeSpan.FromMinutes(rateLimit.GetValue("WindowMinutes", 1))
+        }));
+});
+
+static string ClientKey(HttpContext context) =>
+    context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+// ---------------------------------------------------------------- CORS
+const string FrontendCors = "frontend";
+var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+
+if (!builder.Environment.IsDevelopment())
+{
+    // Fail loudly at startup instead of silently in the user's browser.
+    if (allowedOrigins.Length == 0)
+        throw new InvalidOperationException("Cors:AllowedOrigins must be configured outside Development.");
+
+    if (allowedOrigins.Any(o => o == "*"))
+        throw new InvalidOperationException("Cors:AllowedOrigins cannot be '*' together with credentials.");
+
+    if (allowedOrigins.Any(o => !Uri.TryCreate(o, UriKind.Absolute, out _)))
+        throw new InvalidOperationException("Cors:AllowedOrigins entries must be absolute URIs with scheme.");
+}
+
+builder.Services.AddCors(options => options.AddPolicy(FrontendCors, policy => policy
+    .WithOrigins(allowedOrigins)
+    .AllowAnyHeader()
+    .AllowAnyMethod()
+    .AllowCredentials()));   // required: the refresh token travels as an HttpOnly cookie
+
+// ---------------------------------------------------------------- errors (RFC 9457)
+builder.Services.AddProblemDetails(options =>
+    options.CustomizeProblemDetails = ctx =>
+    {
+        ctx.ProblemDetails.Instance = ctx.HttpContext.Request.Path;
+        // Never leak internals; the technical detail belongs in the log.
+        ctx.ProblemDetails.Extensions.Remove("exception");
+    });
+
+builder.Services.AddHsts(options =>
+{
+    options.MaxAge            = TimeSpan.FromDays(365);
+    options.IncludeSubDomains = true;
+});
+
+// ---------------------------------------------------------------- application services
+builder.Services.AddSingleton<PasswordService>();
+builder.Services.AddSingleton<JwtService>();
+builder.Services.AddScoped<AuthRepo>();
+builder.Services.AddScoped<AppUserRepo>();
+
+builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
+var app = builder.Build();
+
+// ---------------------------------------------------------------- pipeline
+app.UseForwardedHeaders();         // first: everything below must see the real client IP
+app.UseExceptionHandler();
+app.UseStatusCodePages();          // turns bare 401/403/404 into problem+json too
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+else
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["Referrer-Policy"]        = "no-referrer";
+    headers["X-Frame-Options"]        = "DENY";
+    await next();
+});
+
+app.UseCors(FrontendCors);
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseMiddleware<PasswordChangeRequiredMiddleware>();
+app.UseAuthorization();
+
+app.MapControllers();
+
+// Liveness only: no data, no database round-trip.
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
+   .AllowAnonymous()
+   .RequireRateLimiting(RateLimitPolicy.Auth)
+   .WithName("Health");
+
+app.Run();
+
+/// <summary>Exposed so the integration test host can reference this assembly.</summary>
+public partial class Program;
