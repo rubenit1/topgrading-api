@@ -5,12 +5,9 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class EvaluationTests
+public sealed class EvaluationTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public EvaluationTests(ApiFixture fixture) => _fixture = fixture;
+    public EvaluationTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- access control
 
@@ -380,7 +377,7 @@ public sealed class EvaluationTests
     [Fact]
     public async Task Closing_the_process_is_written_to_the_audit_trail()
     {
-        var staffId = await SeedStaffAsync();
+        var staffId = await SeedUserAsync(RoleCode.Recruiter);
         var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
         var applicationId = await SeedApplicationAsync(staff, submitted: true);
 
@@ -535,7 +532,7 @@ public sealed class EvaluationTests
     [Fact]
     public async Task Every_write_leaves_a_trace()
     {
-        var staffId = await SeedStaffAsync();
+        var staffId = await SeedUserAsync(RoleCode.Recruiter);
         var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
         var applicationId = await SeedApplicationAsync(staff, submitted: true);
 
@@ -591,7 +588,7 @@ public sealed class EvaluationTests
 
         var templateId  = await QuerySingleAsync<short>(
             "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
-        var recruiterId = await SeedStaffAsync();
+        var recruiterId = await SeedUserAsync(RoleCode.Recruiter);
 
         var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
         {
@@ -645,15 +642,6 @@ public sealed class EvaluationTests
         return applicationId;
     }
 
-    private async Task<HttpClient> StaffClientAsync() =>
-        _fixture.CreateClientFor(RoleCode.Recruiter, await SeedStaffAsync());
-
-    private async Task<int> SeedStaffAsync() =>
-        await QuerySingleAsync<int>(
-            @"INSERT INTO app_user (full_name, email, password_hash, role_id)
-              SELECT 'Staff', @email, 'x', r.id FROM role r WHERE r.code = 'RECRUITER'
-              RETURNING id", new { email = $"staff-{Guid.NewGuid():N}@example.com" });
-
     private async Task<short> AnyCompetencyAsync(int applicationId) =>
         (await CompetenciesAsync(applicationId))[0];
 
@@ -671,17 +659,7 @@ public sealed class EvaluationTests
         await QuerySingleAsync<int>(
             "SELECT id FROM job WHERE application_id = @applicationId LIMIT 1", new { applicationId });
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
     private sealed record SummaryBody(
         long CompetencyTotal, long CompetencyScored, decimal? CompetencyAverage,
@@ -694,6 +672,5 @@ public sealed class EvaluationTests
     private sealed record AnswerBody(short QuestionId, string QuestionText, string? AnswerText);
     private sealed record CultureBody(int QuestionId, string QuestionText, string? AnswerText);
     private sealed record EnrolBody(int CandidateId, int ApplicationId);
-    private sealed record ProblemBody(int Status, int ErrorCode);
     private sealed record CreatedBody(int Id, string Message);
 }

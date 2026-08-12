@@ -6,12 +6,9 @@ using Topgrading.Api.Services;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class FormTests
+public sealed class FormTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public FormTests(ApiFixture fixture) => _fixture = fixture;
+    public FormTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- access control
 
@@ -607,16 +604,6 @@ public sealed class FormTests
     private async Task<short> RequiredLevelIdAsync() =>
         await QuerySingleAsync<short>("SELECT id FROM education_level WHERE required LIMIT 1");
 
-    private async Task<HttpClient> StaffClientAsync()
-    {
-        var id = await QuerySingleAsync<int>(
-            @"INSERT INTO app_user (full_name, email, password_hash, role_id)
-              SELECT 'Staff', @email, 'x', r.id FROM role r WHERE r.code = 'RECRUITER'
-              RETURNING id", new { email = $"staff-{Guid.NewGuid():N}@example.com" });
-
-        return _fixture.CreateClientFor(RoleCode.Recruiter, id);
-    }
-
     private async Task<int> SeedVacancyAsync(HttpClient staff)
     {
         var client = await staff.PostAsJsonAsync("/api/client",
@@ -649,17 +636,7 @@ public sealed class FormTests
         return (await response.Content.ReadFromJsonAsync<EnrolBody>())!;
     }
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
     private sealed record SaveJobBody(
         string CompanyName, string PositionName, DateOnly StartDate, DateOnly? EndDate,
@@ -674,5 +651,4 @@ public sealed class FormTests
                                      bool ConsentGiven, string[] Blockers, bool CanSubmit);
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent);
     private sealed record CreatedBody(int Id, string Message);
-    private sealed record ProblemBody(int Status, int ErrorCode);
 }

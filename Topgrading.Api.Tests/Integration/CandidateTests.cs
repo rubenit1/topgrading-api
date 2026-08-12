@@ -5,12 +5,9 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class CandidateTests
+public sealed class CandidateTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public CandidateTests(ApiFixture fixture) => _fixture = fixture;
+    public CandidateTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- access control
 
@@ -157,7 +154,7 @@ public sealed class CandidateTests
     {
         // Changing the address a candidate signs in with is a security event, so it is its own
         // operation: it cuts every live session and leaves the previous value on record.
-        var staffId  = await SeedStaffAsync(RoleCode.Recruiter);
+        var staffId  = await SeedUserAsync(RoleCode.Recruiter);
         var staff    = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
         var vacancy  = await SeedVacancyAsync(staff);
         var enrolled = await EnrolAsync(staff, NewDpi(), "Ana", NewEmail(), vacancy);
@@ -235,7 +232,7 @@ public sealed class CandidateTests
     [Fact]
     public async Task Opening_a_candidate_file_is_audited()
     {
-        var staffId  = await SeedStaffAsync(RoleCode.Recruiter);
+        var staffId  = await SeedUserAsync(RoleCode.Recruiter);
         var staff    = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
         var vacancy  = await SeedVacancyAsync(staff);
         var enrolled = await EnrolAsync(staff, NewDpi(), "Ana", NewEmail(), vacancy);
@@ -419,7 +416,7 @@ public sealed class CandidateTests
     public async Task Searching_by_national_id_is_written_to_the_audit_trail()
     {
         // Pulling a specific person's file by their DPI is the most direct access there is.
-        var staffId = await SeedStaffAsync(RoleCode.Recruiter);
+        var staffId = await SeedUserAsync(RoleCode.Recruiter);
         var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
 
         await staff.GetAsync($"/api/candidate?q={NewDpi()}");
@@ -601,16 +598,6 @@ public sealed class CandidateTests
         return (await response.Content.ReadFromJsonAsync<EnrolBody>())!;
     }
 
-    private async Task<int> SeedStaffAsync(string roleCode) =>
-        await QuerySingleAsync<int>(
-            @"INSERT INTO app_user (full_name, email, password_hash, role_id)
-              SELECT 'Staff', @email, 'x', r.id FROM role r WHERE r.code = @roleCode
-              RETURNING id",
-            new { email = $"staff-{Guid.NewGuid():N}@example.com", roleCode });
-
-    private async Task<HttpClient> StaffClientAsync() =>
-        _fixture.CreateClientFor(RoleCode.Recruiter, await SeedStaffAsync(RoleCode.Recruiter));
-
     private async Task<int> SeedVacancyAsync(HttpClient staff)
     {
         var client = await staff.PostAsJsonAsync("/api/client",
@@ -619,7 +606,7 @@ public sealed class CandidateTests
 
         var templateId = await QuerySingleAsync<short>(
             "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
-        var recruiterId = await SeedStaffAsync(RoleCode.Recruiter);
+        var recruiterId = await SeedUserAsync(RoleCode.Recruiter);
 
         var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
         {
@@ -642,21 +629,10 @@ public sealed class CandidateTests
         return document.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
     }
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent, string Message);
     private sealed record CandidateBody(int Id, string? NationalId, string FullName, string Email);
     private sealed record ApplicationBody(int Id, string StatusCode, DateTime? SubmittedAt);
     private sealed record CreatedBody(int Id, string Message);
-    private sealed record ProblemBody(int Status, int ErrorCode);
 }

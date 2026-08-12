@@ -5,12 +5,9 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class VacancyTests
+public sealed class VacancyTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public VacancyTests(ApiFixture fixture) => _fixture = fixture;
+    public VacancyTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- access control
 
@@ -44,7 +41,7 @@ public sealed class VacancyTests
     public async Task A_recruiter_manages_clients_and_vacancies()
     {
         // Unlike the catalogue, this is day-to-day recruiting work: no Admin required.
-        var recruiter = await StaffClientAsync(RoleCode.Recruiter);
+        var recruiter = await ClientForAsync(RoleCode.Recruiter);
 
         var response = await recruiter.PostAsJsonAsync("/api/client", new { name = UniqueName() });
 
@@ -56,7 +53,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_duplicate_client_name_is_rejected()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var name  = UniqueName();
 
         await staff.PostAsJsonAsync("/api/client", new { name });
@@ -69,7 +66,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task An_empty_client_name_is_rejected()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
 
         var response = await staff.PostAsJsonAsync("/api/client", new { name = "" });
 
@@ -79,7 +76,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task An_unknown_client_returns_not_found()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
 
         var response = await staff.GetAsync("/api/client/999999");
 
@@ -89,7 +86,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_client_with_open_vacancies_cannot_be_deactivated()
     {
-        var staff = await StaffClientAsync(RoleCode.Admin);
+        var staff = await ClientForAsync(RoleCode.Admin);
         var (clientId, _) = await SeedVacancyAsync(staff);
 
         var response = await staff.DeleteAsync($"/api/client/{clientId}");
@@ -100,7 +97,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_client_without_open_vacancies_is_deactivated()
     {
-        var staff = await StaffClientAsync(RoleCode.Admin);
+        var staff = await ClientForAsync(RoleCode.Admin);
         var (clientId, vacancyId) = await SeedVacancyAsync(staff);
 
         await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
@@ -114,7 +111,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task Creating_a_vacancy_copies_the_template_competencies()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var competencies = await staff.GetFromJsonAsync<VacancyCompetencyBody[]>(
@@ -132,7 +129,7 @@ public sealed class VacancyTests
         // Uses ADMINISTRATIVE, which no other test asserts a fixed content for — mutating the
         // seeded executive profile and restoring it afterwards would leave the suite broken
         // whenever this test failed halfway.
-        var admin      = await StaffClientAsync(RoleCode.Admin);
+        var admin      = await ClientForAsync(RoleCode.Admin);
         var templateId = await QuerySingleAsync<short>(
             "SELECT id FROM position_template WHERE code = 'ADMINISTRATIVE'");
 
@@ -162,7 +159,7 @@ public sealed class VacancyTests
     public async Task A_template_with_no_competencies_cannot_start_a_vacancy()
     {
         // It would create a vacancy nobody can evaluate.
-        var admin    = await StaffClientAsync(RoleCode.Admin);
+        var admin    = await ClientForAsync(RoleCode.Admin);
         var clientId = await CreateClientAsync(admin);
 
         // A throwaway template, so emptying it cannot affect any other test.
@@ -189,7 +186,7 @@ public sealed class VacancyTests
     [InlineData("recruiter")]
     public async Task An_unknown_reference_is_rejected(string missing)
     {
-        var staff      = await StaffClientAsync(RoleCode.Recruiter);
+        var staff      = await ClientForAsync(RoleCode.Recruiter);
         var clientId   = missing == "client" ? 999999 : await CreateClientAsync(staff);
         var templateId = missing == "template"
             ? (short)999
@@ -207,7 +204,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_candidate_cannot_be_assigned_as_the_vacancy_recruiter()
     {
-        var staff       = await StaffClientAsync(RoleCode.Recruiter);
+        var staff       = await ClientForAsync(RoleCode.Recruiter);
         var clientId    = await CreateClientAsync(staff);
         var templateId  = await QuerySingleAsync<short>(
             "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
@@ -228,7 +225,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_vacancy_is_closed_and_reopened()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
@@ -243,7 +240,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task Only_open_vacancies_are_listed_when_requested()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (clientId, vacancyId) = await SeedVacancyAsync(staff);
 
         await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
@@ -259,7 +256,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_vacancy_with_applications_cannot_be_deactivated()
     {
-        var staff = await StaffClientAsync(RoleCode.Admin);
+        var staff = await ClientForAsync(RoleCode.Admin);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         await SeedApplicationAsync(vacancyId);
 
@@ -273,7 +270,7 @@ public sealed class VacancyTests
     {
         // The DTO has no template field, so the payload is simply ignored — the competencies
         // were already copied and changing it would name one profile while evaluating another.
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var before = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{vacancyId}");
 
@@ -293,7 +290,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task The_competency_set_of_a_vacancy_is_replaced()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var chosen = await QueryAsync<short>(
             "SELECT id FROM competency WHERE active ORDER BY number LIMIT 6");
@@ -311,7 +308,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task An_empty_competency_set_is_rejected()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/competencies",
@@ -324,7 +321,7 @@ public sealed class VacancyTests
     public async Task A_scored_competency_cannot_be_dropped_from_the_vacancy()
     {
         // Removing it would silently delete an evaluation the recruiter already recorded.
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var applicationId = await SeedApplicationAsync(vacancyId);
 
@@ -358,7 +355,7 @@ public sealed class VacancyTests
     {
         // Wiping the set and refilling it trips the foreign key from application_competency_score
         // mid-statement, so this returned 500 on the most ordinary edit there is.
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var applicationId  = await SeedApplicationAsync(vacancyId);
 
@@ -388,7 +385,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task Adding_a_competency_to_a_scored_vacancy_succeeds()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var applicationId  = await SeedApplicationAsync(vacancyId);
 
@@ -421,7 +418,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task Up_to_three_culture_questions_are_stored_in_order()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
@@ -440,7 +437,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_fourth_culture_question_is_rejected()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
@@ -452,7 +449,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task Culture_questions_freeze_once_they_have_answers()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var applicationId = await SeedApplicationAsync(vacancyId);
 
@@ -479,7 +476,7 @@ public sealed class VacancyTests
     {
         // [Required] cannot detect absence on a non-nullable bool: an empty body used to bind
         // to false and close the process without anyone asking for it.
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { });
@@ -493,7 +490,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_blank_or_oversized_culture_question_is_rejected()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var blank = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
@@ -518,7 +515,7 @@ public sealed class VacancyTests
     [InlineData("PUT",    "/api/vacancy/999999/culturequestions")]
     public async Task Acting_on_an_unknown_id_returns_not_found(string method, string url)
     {
-        var admin = await StaffClientAsync(RoleCode.Admin);
+        var admin = await ClientForAsync(RoleCode.Admin);
 
         var request = new HttpRequestMessage(new HttpMethod(method), url);
         if (method != "GET" && method != "DELETE")
@@ -537,7 +534,7 @@ public sealed class VacancyTests
     {
         // Reading it by id while the list hides it would contradict the logical delete; and
         // without reactivation a mistake could only be undone with manual SQL in production.
-        var admin = await StaffClientAsync(RoleCode.Admin);
+        var admin = await ClientForAsync(RoleCode.Admin);
         var (clientId, vacancyId) = await SeedVacancyAsync(admin);
         await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
 
@@ -556,7 +553,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_vacancy_cannot_be_reopened_under_a_retired_client()
     {
-        var admin = await StaffClientAsync(RoleCode.Admin);
+        var admin = await ClientForAsync(RoleCode.Admin);
         var (clientId, vacancyId) = await SeedVacancyAsync(admin);
 
         await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
@@ -571,7 +568,7 @@ public sealed class VacancyTests
     public async Task Only_an_admin_deactivates_clients_and_vacancies()
     {
         // Closing is the reversible end of a process; deactivating is not, so it needs Admin.
-        var recruiter = await StaffClientAsync(RoleCode.Recruiter);
+        var recruiter = await ClientForAsync(RoleCode.Recruiter);
         var (clientId, vacancyId) = await SeedVacancyAsync(recruiter);
 
         var client  = await recruiter.DeleteAsync($"/api/client/{clientId}");
@@ -584,7 +581,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task A_vacancy_without_applications_is_deactivated()
     {
-        var admin = await StaffClientAsync(RoleCode.Admin);
+        var admin = await ClientForAsync(RoleCode.Admin);
         var (_, vacancyId) = await SeedVacancyAsync(admin);
 
         var response = await admin.DeleteAsync($"/api/vacancy/{vacancyId}");
@@ -597,7 +594,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task Listing_respects_the_page_size()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
         await SeedVacancyAsync(staff);
         await SeedVacancyAsync(staff);
 
@@ -609,7 +606,7 @@ public sealed class VacancyTests
     [Fact]
     public async Task An_out_of_range_page_size_is_rejected()
     {
-        var staff = await StaffClientAsync(RoleCode.Recruiter);
+        var staff = await ClientForAsync(RoleCode.Recruiter);
 
         var response = await staff.GetAsync("/api/vacancy?pageSize=5000");
 
@@ -631,17 +628,6 @@ public sealed class VacancyTests
             });
 
         return client.SendAsync(request);
-    }
-
-    private async Task<HttpClient> StaffClientAsync(string roleCode)
-    {
-        var id = await QuerySingleAsync<int>(
-            @"INSERT INTO app_user (full_name, email, password_hash, role_id)
-              SELECT 'Staff', @email, 'x', r.id FROM role r WHERE r.code = @roleCode
-              RETURNING id",
-            new { email = $"staff-{Guid.NewGuid():N}@example.com", roleCode });
-
-        return _fixture.CreateClientFor(roleCode, id);
     }
 
     private async Task<int> AnyRecruiterIdAsync() =>
@@ -690,17 +676,7 @@ public sealed class VacancyTests
               RETURNING id",
             new { vacancyId });
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
     private async Task<T[]> QueryAsync<T>(string sql, object? args = null)
     {

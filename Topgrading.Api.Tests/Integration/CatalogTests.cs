@@ -5,12 +5,9 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class CatalogTests
+public sealed class CatalogTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public CatalogTests(ApiFixture fixture) => _fixture = fixture;
+    public CatalogTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- access control
 
@@ -633,17 +630,7 @@ public sealed class CatalogTests
         await QuerySingleAsync<short>(
             "SELECT id FROM position_template WHERE code = @code", new { code });
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
     private async Task<T[]> QueryAsync<T>(string sql, object? args = null)
     {
@@ -657,5 +644,4 @@ public sealed class CatalogTests
     private sealed record TemplateCompetencyBody(short CompetencyId, short Number, string Name);
     private sealed record CatalogItemBody(string Code, string Name);
     private sealed record CreatedBody(short Id, string Message);
-    private sealed record ProblemBody(int Status, int ErrorCode);
 }

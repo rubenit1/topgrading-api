@@ -5,12 +5,9 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class UserTests
+public sealed class UserTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public UserTests(ApiFixture fixture) => _fixture = fixture;
+    public UserTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- access control
 
@@ -378,18 +375,7 @@ public sealed class UserTests
         return document.RootElement.EnumerateObject().Select(p => p.Name).Order().ToArray();
     }
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
-    private sealed record ProblemBody(int Status, int ErrorCode);
     private sealed record UserBody(int Id, string FullName, string Email, string RoleCode);
 }

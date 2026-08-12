@@ -10,12 +10,9 @@ namespace Topgrading.Api.Tests.Integration;
 /// Phase 0 gate: the pipeline denies by default, the health probe is open, the password-change
 /// lock is enforced by the server, and the schema/seed match what the documents promise.
 /// </summary>
-[Collection(nameof(ApiCollection))]
-public sealed class FoundationTests
+public sealed class FoundationTests : IntegrationTest
 {
-    private readonly ApiFixture _fixture;
-
-    public FoundationTests(ApiFixture fixture) => _fixture = fixture;
+    public FoundationTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- pipeline
 

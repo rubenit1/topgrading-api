@@ -5,14 +5,11 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
 
-[Collection(nameof(ApiCollection))]
-public sealed class AuthTests
+public sealed class AuthTests : IntegrationTest
 {
     private const string Password = "Correct-Horse-9";
 
-    private readonly ApiFixture _fixture;
-
-    public AuthTests(ApiFixture fixture) => _fixture = fixture;
+    public AuthTests(ApiFixture fixture) : base(fixture) { }
 
     // ---------------------------------------------------------------- login
 
@@ -487,18 +484,7 @@ public sealed class AuthTests
         return email;
     }
 
-    private async Task ExecuteAsync(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        await connection.ExecuteAsync(sql, args);
-    }
 
-    private async Task<T> QuerySingleAsync<T>(string sql, object? args = null)
-    {
-        using var connection = _fixture.OpenConnection();
-        return await connection.QuerySingleAsync<T>(sql, args);
-    }
 
     private sealed record LoginBody(string AccessToken, string Role, bool MustChangePassword);
-    private sealed record ProblemBody(int Status, int ErrorCode);
 }
