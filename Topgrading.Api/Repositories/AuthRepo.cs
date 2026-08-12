@@ -91,6 +91,16 @@ public sealed class AuthRepo
             new { targetId, newHash, expiresAt, actorId }))!;
     }
 
+    /// <summary>Restricted to candidate accounts by the SQL function itself.</summary>
+    public async Task<ProcMsg> ResendCandidateCredentialsAsync(
+        int targetId, string newHash, DateTime expiresAt, int actorId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
+            "SELECT * FROM fn_auth_resend_candidate_credentials(@targetId, @newHash, @expiresAt, @actorId)",
+            new { targetId, newHash, expiresAt, actorId }))!;
+    }
+
     public async Task<ResetTokenResult> CreateResetTokenAsync(
         string email, string tokenHash, DateTime expiresAt, string? ip)
     {

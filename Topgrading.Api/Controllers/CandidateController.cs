@@ -1,0 +1,137 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.DTOs.Candidate;
+using Topgrading.Api.Helpers;
+using Topgrading.Api.Repositories;
+using Topgrading.Api.Services;
+
+namespace Topgrading.Api.Controllers;
+
+/// <summary>
+/// Candidates as people. The same person can go through several processes over time, so
+/// enrolment looks them up by DPI and reuses the account instead of creating a second one.
+/// </summary>
+[ApiController]
+[Route("api/[controller]")]
+[Authorize(Policy = AuthPolicy.Staff)]
+public sealed class CandidateController : ApiControllerBase
+{
+    private readonly CandidateRepo _repo;
+    private readonly AuthRepo _auth;
+    private readonly PasswordService _passwords;
+    private readonly IConfiguration _config;
+    private readonly ILogger<CandidateController> _logger;
+
+    public CandidateController(CandidateRepo repo, AuthRepo auth, PasswordService passwords,
+                               IConfiguration config, ILogger<CandidateController> logger)
+    {
+        _repo      = repo;
+        _auth      = auth;
+        _passwords = passwords;
+        _config    = config;
+        _logger    = logger;
+    }
+
+    /// <summary>Search by DPI, e-mail or name — the three things a recruiter has at hand.</summary>
+    [HttpGet]
+    public async Task<ActionResult<IEnumerable<CandidateDto>>> Search(
+        [FromQuery] string? q,
+        [FromQuery, Range(1, int.MaxValue)] int page = 1,
+        [FromQuery, Range(1, 100)] int pageSize = 20)
+    {
+        // Audited whether or not a term was given: listing the roster without filters is a
+        // bigger disclosure than looking up one person, and used to leave no trace at all.
+        // The term itself is never stored — it is PII, and the audit table has no business
+        // becoming a second copy of it.
+        await _auth.WriteAuditAsync(CurrentUserId, AuditAction.CandidateSearched, ip: ClientIp);
+
+        return Ok(await _repo.SearchAsync(q, page, pageSize));
+    }
+
+    /// <summary>
+    /// The only place the national id is returned. Opening someone's file is the most direct
+    /// access to their PII there is, so it leaves a trace of its own.
+    /// </summary>
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<CandidateDto>> Get(int id)
+    {
+        if (await _repo.GetAsync(id) is not { } candidate)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CandidateViewed, AuditEntity.Candidate, id, ClientIp);
+
+        return Ok(candidate);
+    }
+
+    /// <summary>
+    /// Enrolment deliberately leaves the account alone, so this is where a candidate's name or
+    /// e-mail changes: it revokes every live session and records the previous address.
+    /// </summary>
+    [HttpPut("{id:int}/contact")]
+    public async Task<IActionResult> UpdateContact(int id, [FromBody] UpdateContactDto dto)
+    {
+        var row = await _repo.UpdateContactAsync(id, dto.FullName, dto.Email, CurrentUserId);
+        var result = new ProcMsg(row.Message, row.Code);
+        if (!Succeeded(result)) return Problem(result);
+
+        return Ok(new { message = result.Message, sessionsRevoked = row.EmailChanged });
+    }
+
+    /// <summary>
+    /// Enrols a candidate in a vacancy, creating the person only if their DPI is new.
+    /// A returning candidate keeps the account and the password they already have.
+    /// </summary>
+    [HttpPost("enrol")]
+    public async Task<IActionResult> Enrol([FromBody] EnrolCandidateDto dto)
+    {
+        var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
+
+        var row = await _repo.EnrolAsync(dto, credential.Hash, credential.ExpiresAt, CurrentUserId);
+        var result = new ProcMsg(row.Message, row.Code);
+        if (!Succeeded(result)) return Problem(result);
+
+        if (row.CredentialsNeeded)
+        {
+            // TODO(mail): deliver credential.Plain with the welcome script. Never returned, never logged.
+            _logger.LogInformation("Candidate account {CandidateId} created", row.CandidateId);
+        }
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CandidateEnrolled, AuditEntity.Application,
+            row.ApplicationId, ClientIp);
+
+        return Ok(new EnrolResultDto
+        {
+            CandidateId     = row.CandidateId!.Value,
+            ApplicationId   = row.ApplicationId!.Value,
+            CredentialsSent = row.CredentialsNeeded,
+            Message         = row.Message ?? string.Empty
+        });
+    }
+
+    /// <summary>
+    /// Regenerates the password and mails it again. Restricted to candidate accounts by the
+    /// SQL function: a recruiter must never be able to reset staff credentials this way.
+    /// </summary>
+    [HttpPost("{id:int}/resend-credentials")]
+    public async Task<IActionResult> ResendCredentials(int id)
+    {
+        var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
+
+        var result = await _repo.ResendCredentialsAsync(
+            id, credential.Hash, credential.ExpiresAt, CurrentUserId);
+
+        if (!Succeeded(result)) return Problem(result);
+
+        // TODO(mail): deliver credential.Plain by e-mail.
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CredentialsResent, AuditEntity.Candidate, id, ClientIp);
+
+        return Ok(new { message = result.Message });
+    }
+
+    private TimeSpan GeneratedPasswordLifetime =>
+        TimeSpan.FromHours(_config.GetValue("GeneratedPassword:ExpiryHours", 72));
+}

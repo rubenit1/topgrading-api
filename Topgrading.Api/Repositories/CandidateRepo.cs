@@ -1,0 +1,91 @@
+using Dapper;
+using Npgsql;
+using Topgrading.Api.DTOs.Candidate;
+
+namespace Topgrading.Api.Repositories;
+
+public sealed record ContactUpdateRow(string? Message, int? Code, bool EmailChanged);
+
+public sealed record EnrolRow(
+    string? Message, int? Code, int? CandidateId, int? ApplicationId,
+    int? AppUserId, bool CredentialsNeeded);
+
+/// <summary>The person, and their participation in each vacancy.</summary>
+public sealed class CandidateRepo
+{
+    private const string CandidateFn =
+        "SELECT * FROM fn_crud_candidate(@option::char(1), @id, @search, @page, @pageSize)";
+
+    private const string ApplicationFn =
+        "SELECT * FROM fn_crud_application(@option::char(1), @id, @candidateId, @vacancyId, "
+      + "@statusCode, @page, @pageSize, @actorId)";
+
+    private readonly string _cs;
+
+    public CandidateRepo(IConfiguration cfg) => _cs = cfg.GetConnectionString("DefaultConnection")!;
+
+    private NpgsqlConnection Open() => new(_cs);
+
+    // ---------------------------------------------------------------- candidates
+
+    public async Task<IReadOnlyList<CandidateDto>> SearchAsync(string? search, int page, int pageSize)
+    {
+        using var conn = Open();
+        return (await conn.QueryAsync<CandidateDto>(
+            CandidateFn, new { option = "R", id = (int?)null, search, page, pageSize })).ToList();
+    }
+
+    public async Task<CandidateDto?> GetAsync(int id)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<CandidateDto>(
+            CandidateFn, new { option = "I", id, search = (string?)null, page = 1, pageSize = 20 });
+    }
+
+    /// <summary>
+    /// Finds or creates the person and enrols them in one call.
+    /// <c>CredentialsNeeded</c> is true only when the account was just created.
+    /// </summary>
+    public async Task<EnrolRow> EnrolAsync(
+        EnrolCandidateDto dto, string passwordHash, DateTime expiresAt, int actorId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<EnrolRow>(
+            @"SELECT * FROM fn_candidate_enrol(@nationalId, @fullName, @email, @vacancyId,
+                                               @passwordHash, @expiresAt, @actorId)",
+            new
+            {
+                nationalId = dto.NationalId, fullName = dto.FullName, email = dto.Email,
+                vacancyId  = dto.VacancyId, passwordHash, expiresAt, actorId
+            }))!;
+    }
+
+    /// <summary>
+    /// Keyed by candidate id, not by account id: the two come from independent sequences, so a
+    /// generic "user id" parameter here would let one be passed where the other is expected and
+    /// quietly reset a different person's password.
+    /// </summary>
+    public async Task<ProcMsg> ResendCredentialsAsync(
+        int candidateId, string passwordHash, DateTime expiresAt, int actorId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
+            @"SELECT * FROM fn_candidate_resend_credentials(@candidateId, @passwordHash,
+                                                            @expiresAt, @actorId)",
+            new { candidateId, passwordHash, expiresAt, actorId }))!;
+    }
+
+    /// <summary>
+    /// Its own operation, not part of enrolment: enrolment used to rewrite the account's
+    /// e-mail, which let anyone holding the DPI redirect a stranger's account and take it over
+    /// through the reset flow.
+    /// </summary>
+    public async Task<ContactUpdateRow> UpdateContactAsync(
+        int candidateId, string fullName, string email, int actorId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<ContactUpdateRow>(
+            "SELECT * FROM fn_candidate_update_contact(@candidateId, @fullName, @email, @actorId)",
+            new { candidateId, fullName, email, actorId }))!;
+    }
+}

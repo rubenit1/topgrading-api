@@ -38,6 +38,13 @@ public static class AuditAction
     public const string VacancyDeactivated     = "VACANCY_DEACTIVATED";
     public const string VacancyCompetenciesSet = "VACANCY_COMPETENCIES_SET";
     public const string VacancyCultureQuestionsSet = "VACANCY_CULTURE_QUESTIONS_SET";
+    public const string CandidateSearched      = "CANDIDATE_SEARCHED";
+    public const string CandidateEnrolled      = "CANDIDATE_ENROLLED";
+    public const string CredentialsResent      = "CREDENTIALS_RESENT";
+    public const string CandidateViewed        = "CANDIDATE_VIEWED";
+    public const string CandidateEmailChanged  = "CANDIDATE_EMAIL_CHANGED";
+    public const string ApplicationViewed      = "APPLICATION_VIEWED";
+    public const string ApplicationStatusChanged = "APPLICATION_STATUS_CHANGED";
 }
 
 /// <summary>
@@ -64,4 +71,6 @@ public static class AuditEntity
     public const string PositionTemplate   = "position_template";
     public const string Client             = "client";
     public const string Vacancy            = "vacancy";
+    public const string Candidate          = "candidate";
+    public const string Application        = "application";
 }

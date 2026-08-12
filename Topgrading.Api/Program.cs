@@ -151,6 +151,8 @@ builder.Services.AddScoped<AppUserRepo>();
 builder.Services.AddScoped<CatalogRepo>();
 builder.Services.AddScoped<ClientRepo>();
 builder.Services.AddScoped<VacancyRepo>();
+builder.Services.AddScoped<CandidateRepo>();
+builder.Services.AddScoped<ApplicationRepo>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
