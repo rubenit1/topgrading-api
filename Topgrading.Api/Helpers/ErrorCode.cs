@@ -30,6 +30,8 @@ public static class ErrorCode
     // 409 — conflict with current state
     public const int Duplicate       = 40901; // unique violation: DPI, email, candidate+vacancy
     public const int ApplicationFrozen = 40902; // submitted_at is set: no more writes
+    public const int NotSubmittedYet   = 40903; // nothing to evaluate: the candidate has not sent the form
+    public const int DecisionClosed    = 40904; // the decision is final; the evaluation is read-only
 
     // 422 — well-formed but violates a business rule
     public const int BusinessRule = 42201; // 4th culture question, score out of 1..5, etc.

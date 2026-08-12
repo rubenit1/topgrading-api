@@ -381,9 +381,13 @@ BEGIN
             WHERE a.id = p_id AND a.active;
 
     ELSIF p_option = 'S' THEN
+        -- Locked for the same reason the evaluation guard locks: read without it, this and
+        -- fn_evaluation_decide can interleave and leave a signed decision sitting under an
+        -- open status, editable again.
         SELECT s.code INTO v_current
           FROM application a JOIN application_status s ON s.id = a.status_id
-         WHERE a.id = p_id AND a.active;
+         WHERE a.id = p_id AND a.active
+           FOR NO KEY UPDATE OF a;
 
         IF v_current IS NULL THEN
             RETURN QUERY SELECT 'Application not found.'::varchar, 40401, NULL::integer,

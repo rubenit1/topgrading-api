@@ -7,13 +7,12 @@
 -- Error codes returned (registry: Helpers/ErrorCode.cs):
 --   40001  invalid payload
 --   40401  application, job or competency not found for this application
---   40902  the candidate has not submitted yet, or the decision is already closed
+--   40903  the candidate has not submitted yet — there is nothing to evaluate
+--   40904  the decision is closed; the evaluation is read-only
 --   42201  business rule (score out of range, decision without a reason)
 
 -- ---------------------------------------------------------------- guard
--- Evaluation runs on a submitted form and stops once a decision is taken. Both refusals are
--- state conflicts, so they share 40902: the recruiter is told the process moved on, not that
--- something is missing.
+-- Evaluation runs on a submitted form and stops once a decision is taken.
 CREATE OR REPLACE FUNCTION fn_evaluation_editable(p_application_id integer)
 RETURNS TABLE (vacancy_id integer, code integer)
 LANGUAGE plpgsql
@@ -22,24 +21,39 @@ DECLARE
     v_vacancy   integer;
     v_submitted timestamptz;
     v_status    varchar;
+    v_status_id smallint;
 BEGIN
-    SELECT a.vacancy_id, a.submitted_at, s.code INTO v_vacancy, v_submitted, v_status
+    -- FOR NO KEY UPDATE serialises every evaluation write on this application. Without it two
+    -- concurrent decisions both read an open status and both close the process: one accepts,
+    -- the other rejects, and the first outcome is overwritten leaving two contradictory audit
+    -- events. "No key" so it does not block the foreign keys pointing at this row.
+    --
+    -- The lock is taken on application alone, with no join. Under READ COMMITTED the loser of
+    -- the race re-checks the plan against the updated row, and in a join it re-uses the status
+    -- row it read before blocking: the winner has already moved status_id, the stale join no
+    -- longer matches, and the caller gets 404 for an application that plainly exists. Reading
+    -- the status in its own statement, after the lock, keeps the answer honest: 40904.
+    SELECT a.vacancy_id, a.submitted_at, a.status_id INTO v_vacancy, v_submitted, v_status_id
       FROM application a
-      JOIN application_status s ON s.id = a.status_id
-     WHERE a.id = p_application_id AND a.active;
+     WHERE a.id = p_application_id AND a.active
+       FOR NO KEY UPDATE OF a;
 
     IF NOT FOUND THEN
         RETURN QUERY SELECT NULL::integer, 40401;
         RETURN;
     END IF;
 
+    SELECT s.code INTO v_status FROM application_status s WHERE s.id = v_status_id;
+
+    -- Two different refusals, two different codes: telling the recruiter "frozen" when the
+    -- truth is "the candidate has not sent it yet" sends them looking in the wrong place.
     IF v_submitted IS NULL THEN
-        RETURN QUERY SELECT NULL::integer, 40902;
+        RETURN QUERY SELECT NULL::integer, 40903;
         RETURN;
     END IF;
 
     IF v_status IN ('ACCEPTED', 'REJECTED') THEN
-        RETURN QUERY SELECT NULL::integer, 40902;
+        RETURN QUERY SELECT NULL::integer, 40904;
         RETURN;
     END IF;
 
@@ -173,6 +187,15 @@ AS $$
     WHERE a.id = p_application_id AND a.active;
 $$;
 
+-- Existence on its own, so the list endpoints can answer 404 like the summary does instead of
+-- an empty array for any id at all.
+CREATE OR REPLACE FUNCTION fn_evaluation_exists(p_application_id integer)
+RETURNS boolean
+LANGUAGE sql
+AS $$
+    SELECT EXISTS (SELECT 1 FROM application a WHERE a.id = p_application_id AND a.active);
+$$;
+
 -- ---------------------------------------------------------------- CIDS per job
 CREATE OR REPLACE FUNCTION fn_evaluation_save_interview(
     p_application_id        integer,
@@ -259,24 +282,31 @@ BEGIN
 
     -- A competency the vacancy does not evaluate has no place here. The composite FK would
     -- reject it anyway, but as a raw constraint violation instead of a readable answer.
-    SELECT x.competency_id INTO v_bad
-      FROM jsonb_to_recordset(COALESCE(p_scores, '[]'::jsonb))
-             AS x(competency_id smallint, score smallint)
-     WHERE NOT EXISTS (SELECT 1 FROM vacancy_competency vc
-                        WHERE vc.vacancy_id = v_vacancy AND vc.competency_id = x.competency_id)
-     LIMIT 1;
-
-    IF v_bad IS NOT NULL THEN
+    -- Written as EXISTS rather than "SELECT the offender INTO a variable": a NULL id would
+    -- leave that variable NULL and the guard would read as "nothing wrong".
+    IF EXISTS (
+        SELECT 1 FROM jsonb_to_recordset(COALESCE(p_scores, '[]'::jsonb))
+                        AS x(competency_id smallint, score smallint)
+         WHERE x.competency_id IS NULL
+            OR NOT EXISTS (SELECT 1 FROM vacancy_competency vc
+                            WHERE vc.vacancy_id = v_vacancy
+                              AND vc.competency_id = x.competency_id))
+    THEN
         RETURN QUERY SELECT 'That competency is not evaluated by this vacancy.'::varchar,
                             40401, NULL::bigint;
         RETURN;
     END IF;
 
+    -- DISTINCT ON keeps the last occurrence of a repeated id. Without it a double-clicked
+    -- form makes ON CONFLICT touch the same row twice and Postgres aborts the statement.
     INSERT INTO application_competency_score
         (application_id, vacancy_id, competency_id, score, created_by)
-    SELECT p_application_id, v_vacancy, x.competency_id, x.score, p_actor_id
-      FROM jsonb_to_recordset(COALESCE(p_scores, '[]'::jsonb))
-             AS x(competency_id smallint, score smallint)
+    SELECT DISTINCT ON (x.competency_id)
+           p_application_id, v_vacancy, x.competency_id, x.score, p_actor_id
+      FROM ROWS FROM (jsonb_to_recordset(COALESCE(p_scores, '[]'::jsonb))
+                        AS (competency_id smallint, score smallint))
+                WITH ORDINALITY AS x(competency_id, score, ord)
+     ORDER BY x.competency_id, x.ord DESC
     ON CONFLICT (application_id, competency_id) DO UPDATE
         SET score = EXCLUDED.score, updated_at = now(), updated_by = p_actor_id;
 
@@ -305,28 +335,32 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Only questions belonging to competencies this vacancy evaluates.
-    SELECT x.question_id INTO v_bad
-      FROM jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
-             AS x(question_id smallint, answer_text text)
-     WHERE NOT EXISTS (
-        SELECT 1 FROM competency_question q
-          JOIN vacancy_competency vc ON vc.competency_id = q.competency_id
-          JOIN application a ON a.vacancy_id = vc.vacancy_id
-         WHERE q.id = x.question_id AND a.id = p_application_id)
-     LIMIT 1;
-
-    IF v_bad IS NOT NULL THEN
+    -- Only active questions of competencies this vacancy evaluates. Without the active check
+    -- an answer against a retired question saves fine and then never shows again — the
+    -- recruiter's work disappears silently.
+    IF EXISTS (
+        SELECT 1 FROM jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
+                        AS x(question_id smallint, answer_text text)
+         WHERE x.question_id IS NULL
+            OR NOT EXISTS (
+                SELECT 1 FROM competency_question q
+                  JOIN vacancy_competency vc ON vc.competency_id = q.competency_id
+                  JOIN application a ON a.vacancy_id = vc.vacancy_id
+                 WHERE q.id = x.question_id AND q.active AND a.id = p_application_id))
+    THEN
         RETURN QUERY SELECT 'That question does not belong to this vacancy.'::varchar, 40401;
         RETURN;
     END IF;
 
     INSERT INTO application_competency_answer
         (application_id, competency_question_id, answer_text, created_by)
-    SELECT p_application_id, x.question_id, x.answer_text, p_actor_id
-      FROM jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
-             AS x(question_id smallint, answer_text text)
+    SELECT DISTINCT ON (x.question_id)
+           p_application_id, x.question_id, x.answer_text, p_actor_id
+      FROM ROWS FROM (jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
+                        AS (question_id smallint, answer_text text))
+                WITH ORDINALITY AS x(question_id, answer_text, ord)
      WHERE COALESCE(btrim(x.answer_text), '') <> ''
+     ORDER BY x.question_id, x.ord DESC
     ON CONFLICT (application_id, competency_question_id) DO UPDATE
         SET answer_text = EXCLUDED.answer_text, updated_at = now(), updated_by = p_actor_id;
 
@@ -355,24 +389,26 @@ BEGIN
         RETURN;
     END IF;
 
-    SELECT x.question_id INTO v_bad
-      FROM jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
-             AS x(question_id integer, answer_text text)
-     WHERE NOT EXISTS (SELECT 1 FROM vacancy_culture_question q
-                        WHERE q.id = x.question_id AND q.vacancy_id = v_vacancy AND q.active)
-     LIMIT 1;
-
-    IF v_bad IS NOT NULL THEN
+    IF EXISTS (
+        SELECT 1 FROM jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
+                        AS x(question_id integer, answer_text text)
+         WHERE x.question_id IS NULL
+            OR NOT EXISTS (SELECT 1 FROM vacancy_culture_question q
+                            WHERE q.id = x.question_id AND q.vacancy_id = v_vacancy AND q.active))
+    THEN
         RETURN QUERY SELECT 'That culture question does not belong to this vacancy.'::varchar, 40401;
         RETURN;
     END IF;
 
     INSERT INTO application_culture_answer
         (application_id, vacancy_id, vacancy_culture_question_id, answer_text, created_by)
-    SELECT p_application_id, v_vacancy, x.question_id, x.answer_text, p_actor_id
-      FROM jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
-             AS x(question_id integer, answer_text text)
+    SELECT DISTINCT ON (x.question_id)
+           p_application_id, v_vacancy, x.question_id, x.answer_text, p_actor_id
+      FROM ROWS FROM (jsonb_to_recordset(COALESCE(p_answers, '[]'::jsonb))
+                        AS (question_id integer, answer_text text))
+                WITH ORDINALITY AS x(question_id, answer_text, ord)
      WHERE COALESCE(btrim(x.answer_text), '') <> ''
+     ORDER BY x.question_id, x.ord DESC
     ON CONFLICT (application_id, vacancy_culture_question_id) DO UPDATE
         SET answer_text = EXCLUDED.answer_text, updated_at = now(), updated_by = p_actor_id;
 
@@ -442,7 +478,13 @@ BEGIN
     END IF;
 
     SELECT s.id INTO v_status FROM application_status s
-     WHERE s.code = CASE WHEN p_accepted THEN 'ACCEPTED' ELSE 'REJECTED' END;
+     WHERE s.code = CASE WHEN p_accepted THEN 'ACCEPTED' ELSE 'REJECTED' END
+       AND s.active;
+
+    IF v_status IS NULL THEN
+        RETURN QUERY SELECT 'The closing status is not configured.'::varchar, 40001;
+        RETURN;
+    END IF;
 
     INSERT INTO application_evaluation
         (application_id, decision_reason, decided_at, decided_by, created_by)
@@ -457,6 +499,13 @@ BEGIN
     UPDATE application a
        SET status_id = v_status, updated_at = now(), updated_by = p_actor_id
      WHERE a.id = p_application_id;
+
+    -- The other path into a status change (fn_crud_application) leaves this trace; closing a
+    -- process here must not be the one transition that goes unrecorded.
+    PERFORM fn_audit_write(p_actor_id, 'APPLICATION_STATUS_CHANGED', 'application',
+                           p_application_id, NULL, NULL,
+                           jsonb_build_object('status',
+                               CASE WHEN p_accepted THEN 'ACCEPTED' ELSE 'REJECTED' END));
 
     RETURN QUERY SELECT 'Decision recorded.'::varchar, NULL::integer;
 END;

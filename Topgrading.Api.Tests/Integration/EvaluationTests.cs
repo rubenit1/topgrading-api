@@ -52,6 +52,11 @@ public sealed class EvaluationTests
         Assert.Equal(HttpStatusCode.Conflict, scores.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, exam.StatusCode);
 
+        // Its own code: telling the recruiter "frozen" when the truth is "not sent yet" would
+        // send them looking in the wrong place.
+        var problem = await scores.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.NotSubmittedYet, problem!.ErrorCode);
+
         var summary = await staff.GetFromJsonAsync<SummaryBody>(Url(applicationId));
         Assert.False(summary!.Editable);
     }
@@ -390,6 +395,160 @@ public sealed class EvaluationTests
         Assert.Equal(1, audited);
     }
 
+    // ---------------------------------------------------------------- concurrency and edges
+
+    [Fact]
+    public async Task Two_simultaneous_decisions_leave_one_outcome()
+    {
+        // Both used to succeed: the guard read the status without a lock, so one accepted and
+        // the other rejected, the first outcome was overwritten, and the audit trail ended up
+        // with two contradictory events for the same person.
+        var (staff, applicationId, _) = await SeedAsync();
+
+        var both = await Task.WhenAll(
+            staff.PostAsJsonAsync($"{Url(applicationId)}/decision",
+                new { accepted = true,  reason = "Cumple el perfil con holgura." }),
+            staff.PostAsJsonAsync($"{Url(applicationId)}/decision",
+                new { accepted = false, reason = "No alcanza el nivel que pide el puesto." }));
+
+        // The loser must be told the decision is closed. It used to be told 404, because the
+        // guard re-checked a join whose other side was already stale.
+        var statuses = string.Join(", ", both.Select(r => (int)r.StatusCode));
+        Assert.True(both.Count(r => r.StatusCode == HttpStatusCode.OK) == 1, statuses);
+        Assert.True(both.Count(r => r.StatusCode == HttpStatusCode.Conflict) == 1, statuses);
+
+        var decisions = await QuerySingleAsync<int>(
+            @"SELECT count(*) FROM audit_event
+               WHERE entity_id = @applicationId
+                 AND action IN (@accepted, @rejected)",
+            new { applicationId, accepted = AuditAction.CandidateAccepted,
+                  rejected = AuditAction.CandidateRejected });
+        Assert.Equal(1, decisions);
+    }
+
+    [Fact]
+    public async Task A_closed_process_cannot_be_walked_back_into_an_open_status()
+    {
+        // A signed decision sitting under an open status would be editable again, and the
+        // reason overwritable.
+        var (staff, applicationId, _) = await SeedAsync();
+
+        await staff.PostAsJsonAsync($"{Url(applicationId)}/decision",
+            new { accepted = true, reason = "Referencias confirman su trayectoria." });
+
+        var reopened = await staff.PutAsJsonAsync($"/api/application/{applicationId}/status",
+            new { statusCode = "PRESENTED" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, reopened.StatusCode);
+
+        var summary = await staff.GetFromJsonAsync<SummaryBody>(Url(applicationId));
+        Assert.Equal("ACCEPTED", summary!.StatusCode);
+        Assert.False(summary.Editable);
+    }
+
+    [Fact]
+    public async Task A_repeated_id_in_the_payload_keeps_the_last_value_instead_of_failing()
+    {
+        // A double-clicked form used to abort the whole statement with a 500.
+        var (staff, applicationId, _) = await SeedAsync();
+        var competency = await AnyCompetencyAsync(applicationId);
+
+        var response = await staff.PutAsJsonAsync($"{Url(applicationId)}/scores", new
+        {
+            scores = new[]
+            {
+                new { competencyId = competency, score = 2 },
+                new { competencyId = competency, score = 5 }
+            }
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var score = await QuerySingleAsync<short>(
+            @"SELECT score FROM application_competency_score
+               WHERE application_id = @applicationId AND competency_id = @competency",
+            new { applicationId, competency });
+        Assert.Equal(5, score);
+    }
+
+    [Fact]
+    public async Task The_exam_range_guard_holds_in_the_database_on_its_own()
+    {
+        var (_, applicationId, _) = await SeedAsync();
+
+        var code = await QuerySingleAsync<int?>(
+            "SELECT code FROM fn_evaluation_save_exam(@applicationId, 150::smallint, 1)",
+            new { applicationId });
+
+        Assert.Equal(ErrorCode.BusinessRule, code);
+    }
+
+    [Fact]
+    public async Task A_culture_question_from_another_vacancy_is_rejected()
+    {
+        var (staff, applicationId, _) = await SeedAsync(withCultureQuestions: true);
+        var (_, otherApplication, _)  = await SeedAsync(withCultureQuestions: true);
+
+        var foreign = await QuerySingleAsync<int>(
+            @"SELECT q.id FROM vacancy_culture_question q
+                JOIN application a ON a.vacancy_id = q.vacancy_id
+               WHERE a.id = @otherApplication LIMIT 1", new { otherApplication });
+
+        var response = await staff.PutAsJsonAsync($"{Url(applicationId)}/culture",
+            new { answers = new[] { new { questionId = foreign, answerText = "x" } } });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/scores")]
+    [InlineData("/answers")]
+    [InlineData("/culture")]
+    [InlineData("/interviews")]
+    public async Task The_lists_answer_not_found_for_an_unknown_application(string path)
+    {
+        // They used to return 200 with an empty array for any id at all.
+        var staff = await StaffClientAsync();
+
+        var response = await staff.GetAsync($"{Url(999999)}{path}");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Saving_the_same_interview_twice_changes_nothing()
+    {
+        var (staff, applicationId, _) = await SeedAsync();
+        var jobId = await JobIdAsync(applicationId);
+        var body  = new { successes = "Cumplió metas", realLeavingReason = "Salario" };
+
+        await staff.PutAsJsonAsync($"{Url(applicationId)}/interviews/{jobId}", body);
+        var again = await staff.PutAsJsonAsync($"{Url(applicationId)}/interviews/{jobId}", body);
+
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+
+        var rows = await QuerySingleAsync<int>(
+            "SELECT count(*) FROM job_interview WHERE job_id = @jobId", new { jobId });
+        Assert.Equal(1, rows);
+    }
+
+    [Fact]
+    public async Task Every_write_leaves_a_trace()
+    {
+        var staffId = await SeedStaffAsync();
+        var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
+        var applicationId = await SeedApplicationAsync(staff, submitted: true);
+
+        await staff.PutAsJsonAsync($"{Url(applicationId)}/exam", new { examScore = 70 });
+
+        var audited = await QuerySingleAsync<int>(
+            @"SELECT count(*) FROM audit_event
+               WHERE action = @action AND entity_id = @applicationId AND app_user_id = @staffId",
+            new { action = AuditAction.ExamSaved, applicationId, staffId });
+
+        Assert.Equal(1, audited);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static string Url(int applicationId) => $"/api/application/{applicationId}/evaluation";
@@ -427,6 +586,7 @@ public sealed class EvaluationTests
     {
         var client = await staff.PostAsJsonAsync("/api/client",
             new { name = $"Cliente {Guid.NewGuid():N}"[..24] });
+        Assert.Equal(HttpStatusCode.Created, client.StatusCode);
         var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
         var templateId  = await QuerySingleAsync<short>(
@@ -437,12 +597,14 @@ public sealed class EvaluationTests
         {
             clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
         });
+        Assert.Equal(HttpStatusCode.Created, vacancy.StatusCode);
         var vacancyId = (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
         if (withCultureQuestions)
         {
-            await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
+            var culture = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
                 new { questions = new[] { "¿Qué ambiente te funciona mejor?", "¿Qué valores no negocias?" } });
+            Assert.Equal(HttpStatusCode.OK, culture.StatusCode);
         }
 
         if (withQuestions)
@@ -461,6 +623,7 @@ public sealed class EvaluationTests
             nationalId = string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString())),
             fullName = "Ana López", email = $"cand-{Guid.NewGuid():N}@example.com", vacancyId
         });
+        Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
         var applicationId = (await enrolled.Content.ReadFromJsonAsync<EnrolBody>())!.ApplicationId;
 
         await ExecuteAsync(
@@ -531,5 +694,6 @@ public sealed class EvaluationTests
     private sealed record AnswerBody(short QuestionId, string QuestionText, string? AnswerText);
     private sealed record CultureBody(int QuestionId, string QuestionText, string? AnswerText);
     private sealed record EnrolBody(int CandidateId, int ApplicationId);
+    private sealed record ProblemBody(int Status, int ErrorCode);
     private sealed record CreatedBody(int Id, string Message);
 }

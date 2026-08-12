@@ -20,6 +20,14 @@ public sealed class EvaluationRepo
 
     // ---------------------------------------------------------------- the evaluation screen
 
+    /// <summary>So the list endpoints can answer 404 instead of an empty array for any id.</summary>
+    public async Task<bool> ExistsAsync(int applicationId)
+    {
+        using var conn = Open();
+        return await conn.QuerySingleAsync<bool>(
+            "SELECT fn_evaluation_exists(@applicationId)", new { applicationId });
+    }
+
     public async Task<EvaluationSummaryDto?> SummaryAsync(int applicationId)
     {
         using var conn = Open();
@@ -81,8 +89,7 @@ public sealed class EvaluationRepo
     public async Task<(ProcMsg Result, long Scored)> SetScoresAsync(
         int applicationId, IReadOnlyList<ScoreEntryDto> scores, int actorId)
     {
-        var payload = JsonSerializer.Serialize(
-            scores.Select(s => new { competency_id = s.CompetencyId, score = s.Score }));
+        var payload = Jsonb(scores.Select(s => new { competency_id = s.CompetencyId, score = s.Score }));
 
         using var conn = Open();
         var row = await conn.QueryFirstOrDefaultAsync<ScoreRow>(
@@ -95,8 +102,7 @@ public sealed class EvaluationRepo
     public async Task<ProcMsg> SetAnswersAsync(
         int applicationId, IReadOnlyList<AnswerEntryDto> answers, int actorId)
     {
-        var payload = JsonSerializer.Serialize(
-            answers.Select(a => new { question_id = a.QuestionId, answer_text = a.AnswerText }));
+        var payload = Jsonb(answers.Select(a => new { question_id = a.QuestionId, answer_text = a.AnswerText }));
 
         using var conn = Open();
         return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
@@ -107,8 +113,7 @@ public sealed class EvaluationRepo
     public async Task<ProcMsg> SetCultureAnswersAsync(
         int applicationId, IReadOnlyList<CultureAnswerEntryDto> answers, int actorId)
     {
-        var payload = JsonSerializer.Serialize(
-            answers.Select(a => new { question_id = a.QuestionId, answer_text = a.AnswerText }));
+        var payload = Jsonb(answers.Select(a => new { question_id = a.QuestionId, answer_text = a.AnswerText }));
 
         using var conn = Open();
         return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
@@ -131,6 +136,9 @@ public sealed class EvaluationRepo
             "SELECT * FROM fn_evaluation_decide(@applicationId, @accepted, @reason, @actorId)",
             new { applicationId, accepted, reason, actorId }))!;
     }
+
+    /// <summary>The three set-operations hand their payload to SQL the same way.</summary>
+    private static string Jsonb<T>(IEnumerable<T> items) => JsonSerializer.Serialize(items);
 
     private sealed record ScoreRow(string? Message, int? Code, long? Scored);
 }

@@ -39,9 +39,21 @@ public sealed class EvaluationController : ApiControllerBase
             ? Ok(summary)
             : Problem(ErrorCode.NotFound, "Not found");
 
+    /// <summary>
+    /// Carries what the ex-supervisors said about the candidate — people who never consented to
+    /// being in this system — so opening it leaves a trace of its own.
+    /// </summary>
     [HttpGet("interviews")]
     public async Task<ActionResult<IEnumerable<InterviewDto>>> Interviews(int applicationId)
-        => Ok(await _repo.InterviewsAsync(applicationId));
+    {
+        if (!await _repo.ExistsAsync(applicationId)) return Problem(ErrorCode.NotFound, "Not found");
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.ApplicationViewed, AuditEntity.Application,
+            applicationId, ClientIp);
+
+        return Ok(await _repo.InterviewsAsync(applicationId));
+    }
 
     /// <summary>
     /// Every competency the vacancy evaluates, scored or not, so the form shows the whole list
@@ -49,15 +61,21 @@ public sealed class EvaluationController : ApiControllerBase
     /// </summary>
     [HttpGet("scores")]
     public async Task<ActionResult<IEnumerable<CompetencyScoreDto>>> Scores(int applicationId)
-        => Ok(await _repo.ScoresAsync(applicationId));
+        => await _repo.ExistsAsync(applicationId)
+            ? Ok(await _repo.ScoresAsync(applicationId))
+            : Problem(ErrorCode.NotFound, "Not found");
 
     [HttpGet("answers")]
     public async Task<ActionResult<IEnumerable<CompetencyAnswerDto>>> Answers(int applicationId)
-        => Ok(await _repo.AnswersAsync(applicationId));
+        => await _repo.ExistsAsync(applicationId)
+            ? Ok(await _repo.AnswersAsync(applicationId))
+            : Problem(ErrorCode.NotFound, "Not found");
 
     [HttpGet("culture")]
     public async Task<ActionResult<IEnumerable<CultureAnswerDto>>> Culture(int applicationId)
-        => Ok(await _repo.CultureAnswersAsync(applicationId));
+        => await _repo.ExistsAsync(applicationId)
+            ? Ok(await _repo.CultureAnswersAsync(applicationId))
+            : Problem(ErrorCode.NotFound, "Not found");
 
     // ---------------------------------------------------------------- writes
 
@@ -96,6 +114,9 @@ public sealed class EvaluationController : ApiControllerBase
         var result = await _repo.SetAnswersAsync(applicationId, dto.Answers, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
 
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.AnswersSaved, AuditEntity.Application, applicationId, ClientIp);
+
         return Ok(new { message = result.Message });
     }
 
@@ -106,6 +127,10 @@ public sealed class EvaluationController : ApiControllerBase
         var result = await _repo.SetCultureAnswersAsync(applicationId, dto.Answers, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
 
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CultureAnswersSaved, AuditEntity.Application,
+            applicationId, ClientIp);
+
         return Ok(new { message = result.Message });
     }
 
@@ -114,6 +139,9 @@ public sealed class EvaluationController : ApiControllerBase
     {
         var result = await _repo.SaveExamAsync(applicationId, dto.ExamScore, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.ExamSaved, AuditEntity.Application, applicationId, ClientIp);
 
         return Ok(new { message = result.Message });
     }

@@ -48,6 +48,9 @@ public static class AuditAction
     public const string FormSubmitted          = "FORM_SUBMITTED";
     public const string InterviewSaved         = "INTERVIEW_SAVED";
     public const string ScoresSaved            = "SCORES_SAVED";
+    public const string AnswersSaved           = "ANSWERS_SAVED";
+    public const string CultureAnswersSaved    = "CULTURE_ANSWERS_SAVED";
+    public const string ExamSaved              = "EXAM_SAVED";
     public const string CandidateAccepted      = "CANDIDATE_ACCEPTED";
     public const string CandidateRejected      = "CANDIDATE_REJECTED";
 }
