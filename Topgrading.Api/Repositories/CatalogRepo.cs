@@ -47,7 +47,7 @@ public sealed class CatalogRepo
             categoryName: dto.CategoryName, trainabilityCode: dto.TrainabilityCode,
             actorId: actorId));
 
-        return (new ProcMsg(row?.Message, row?.Code), row?.Id);
+        return (new ProcMsg(row?.Message, row?.Code), (short?)row?.Id);
     }
 
     public async Task<IEnumerable<CompetencyDto>> ListCompetenciesAsync(bool includeInactive)
@@ -107,7 +107,7 @@ public sealed class CatalogRepo
             QuestionFn, QuestionArgs("C", competencyId: competencyId,
                                      questionText: questionText, actorId: actorId));
 
-        return (new ProcMsg(row?.Message, row?.Code), row?.Id);
+        return (new ProcMsg(row?.Message, row?.Code), (short?)row?.Id);
     }
 
     public async Task<IEnumerable<CompetencyQuestionDto>> ListQuestionsAsync(short? competencyId)
@@ -185,16 +185,5 @@ public sealed class CatalogRepo
         using var conn = Open();
         return await conn.QueryAsync<CatalogItemDto>(
             "SELECT * FROM fn_catalog_list(@catalog)", new { catalog });
-    }
-
-    /// <summary>
-    /// Init-only properties, not a positional record: Dapper matches a positional record by full
-    /// constructor signature, which cannot work against these wider result sets.
-    /// </summary>
-    private sealed record MutationRow
-    {
-        public string? Message { get; init; }
-        public int?    Code    { get; init; }
-        public short?  Id      { get; init; }
     }
 }

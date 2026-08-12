@@ -28,7 +28,7 @@ public sealed class AppUserRepo
         bool mustChange, DateTime? passwordExpiresAt, int? actorId)
     {
         using var conn = Open();
-        var row = await conn.QueryFirstOrDefaultAsync<CrudRow>(
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
             Fn, Args("C", null, fullName, email, passwordHash, roleCode, mustChange, passwordExpiresAt, actorId));
 
         return (new ProcMsg(row?.Message, row?.Code), row?.Id);
@@ -49,7 +49,7 @@ public sealed class AppUserRepo
     public async Task<ProcMsg> UpdateAsync(int id, string fullName, string email, string? roleCode, int actorId)
     {
         using var conn = Open();
-        var row = await conn.QueryFirstOrDefaultAsync<CrudRow>(
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
             Fn, Args("U", id, fullName, email, roleCode: roleCode, actorId: actorId));
 
         return new ProcMsg(row?.Message, row?.Code);
@@ -58,20 +58,8 @@ public sealed class AppUserRepo
     public async Task<ProcMsg> DeactivateAsync(int id, int actorId)
     {
         using var conn = Open();
-        var row = await conn.QueryFirstOrDefaultAsync<CrudRow>(Fn, Args("D", id, actorId: actorId));
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(Fn, Args("D", id, actorId: actorId));
 
         return new ProcMsg(row?.Message, row?.Code);
-    }
-
-    /// <summary>
-    /// The function returns one shape for every option; mutations leave the read columns null.
-    /// Init-only properties, not a positional record: Dapper matches a positional record by full
-    /// constructor signature, which cannot work against a wider result set.
-    /// </summary>
-    private sealed record CrudRow
-    {
-        public string? Message { get; init; }
-        public int?    Code    { get; init; }
-        public int?    Id      { get; init; }
     }
 }

@@ -27,6 +27,17 @@ public static class AuditAction
     public const string QuestionDeactivated    = "QUESTION_DEACTIVATED";
     public const string TemplateUpdated        = "TEMPLATE_UPDATED";
     public const string TemplateCompetenciesSet = "TEMPLATE_COMPETENCIES_SET";
+    public const string ClientCreated          = "CLIENT_CREATED";
+    public const string ClientUpdated          = "CLIENT_UPDATED";
+    public const string ClientDeactivated      = "CLIENT_DEACTIVATED";
+    public const string ClientReactivated      = "CLIENT_REACTIVATED";
+    public const string VacancyCreated         = "VACANCY_CREATED";
+    public const string VacancyUpdated         = "VACANCY_UPDATED";
+    public const string VacancyClosed          = "VACANCY_CLOSED";
+    public const string VacancyReopened        = "VACANCY_REOPENED";
+    public const string VacancyDeactivated     = "VACANCY_DEACTIVATED";
+    public const string VacancyCompetenciesSet = "VACANCY_COMPETENCIES_SET";
+    public const string VacancyCultureQuestionsSet = "VACANCY_CULTURE_QUESTIONS_SET";
 }
 
 /// <summary>
@@ -51,4 +62,6 @@ public static class AuditEntity
     public const string Competency         = "competency";
     public const string CompetencyQuestion = "competency_question";
     public const string PositionTemplate   = "position_template";
+    public const string Client             = "client";
+    public const string Vacancy            = "vacancy";
 }
