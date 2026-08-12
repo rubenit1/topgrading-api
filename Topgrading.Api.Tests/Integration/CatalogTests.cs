@@ -38,12 +38,29 @@ public sealed class CatalogTests : IntegrationTest
     [Theory]
     [InlineData("LEAVING_REASON")]
     [InlineData("EDUCATION_LEVEL")]
+    [InlineData("SUPERVISOR_RATING")]
     public async Task A_candidate_reads_the_catalogues_their_own_form_needs(string name)
     {
-        // These two are fields of the professional history the candidate fills in themselves.
+        // These are fields of the professional history the candidate fills in themselves. The
+        // rating scale included: the candidate is the one who answers how their supervisor would
+        // have rated them, so the labels are that field's options, not internal information.
         var response = await _fixture.CreateClientFor(RoleCode.Candidate).GetAsync($"/api/catalog/{name}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_rating_scale_the_candidate_reads_carries_its_labels_and_colours()
+    {
+        // Without the label the wizard would render bare codes; without the colour the Snapshot
+        // and this list would disagree about what a 5 looks like.
+        var items = await _fixture
+            .CreateClientFor(RoleCode.Candidate)
+            .GetFromJsonAsync<CatalogItemBody[]>("/api/catalog/SUPERVISOR_RATING");
+
+        var excellent = Assert.Single(items!.Where(item => item.Code == "5"));
+        Assert.Equal("Excelente", excellent.Name);
+        Assert.Equal("#2E7D32", excellent.Extra);
     }
 
     [Theory]
@@ -642,6 +659,6 @@ public sealed class CatalogTests : IntegrationTest
     private sealed record QuestionBody(short Id, string QuestionText, short SortOrder);
     private sealed record TemplateBody(short Id, string TemplateCode, string Name, long CompetencyCount);
     private sealed record TemplateCompetencyBody(short CompetencyId, short Number, string Name);
-    private sealed record CatalogItemBody(string Code, string Name);
+    private sealed record CatalogItemBody(string Code, string Name, string? Extra);
     private sealed record CreatedBody(short Id, string Message);
 }

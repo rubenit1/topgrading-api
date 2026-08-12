@@ -12,18 +12,20 @@ namespace Topgrading.Api.Controllers;
 public sealed class CatalogController : ApiControllerBase
 {
     /// <summary>
-    /// The candidate's own form needs these two: leaving reasons and education levels are
-    /// fields of the professional history they fill in themselves.
+    /// The three lists the candidate's own form is built from: why they left each job, how their
+    /// supervisor would have rated them, and the education levels. SUPERVISOR_RATING is here
+    /// because the candidate is the one who answers it — the scale and its labels are the field's
+    /// options, and hiding them would leave the wizard rendering bare codes.
     /// </summary>
     private static readonly HashSet<string> CandidateVisible = new(StringComparer.OrdinalIgnoreCase)
     {
-        "LEAVING_REASON", "EDUCATION_LEVEL"
+        "LEAVING_REASON", "EDUCATION_LEVEL", "SUPERVISOR_RATING"
     };
 
     /// <summary>Internal lists: workflow states, flags and the competency taxonomy.</summary>
     private static readonly HashSet<string> StaffOnly = new(StringComparer.OrdinalIgnoreCase)
     {
-        "SUPERVISOR_RATING", "APPLICATION_STATUS", "COMPETENCY_CATEGORY", "TRAINABILITY", "FLAG_TYPE"
+        "APPLICATION_STATUS", "COMPETENCY_CATEGORY", "TRAINABILITY", "FLAG_TYPE"
     };
 
     private readonly CatalogRepo _catalog;
