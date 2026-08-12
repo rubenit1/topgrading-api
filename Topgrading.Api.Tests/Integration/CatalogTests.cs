@@ -63,6 +63,41 @@ public sealed class CatalogTests : IntegrationTest
         Assert.Equal("#2E7D32", excellent.Extra);
     }
 
+    [Fact]
+    public async Task Every_rating_colour_can_carry_readable_text()
+    {
+        // The rating code is printed on top of its own colour, on a sheet that gets posted to a
+        // client company. Three of the seeded colours could not reach 4.5:1 against black or
+        // white, so the label was unreadable whichever ink the renderer chose.
+        var items = await _fixture
+            .CreateClientFor(RoleCode.Recruiter)
+            .GetFromJsonAsync<CatalogItemBody[]>("/api/catalog/SUPERVISOR_RATING");
+
+        foreach (var rating in items!)
+        {
+            var best = BestContrast(rating.Extra!);
+            Assert.True(best >= 4.5, $"{rating.Code} ({rating.Extra}) only reaches {best:0.00}:1");
+        }
+    }
+
+    /// <summary>The better of the two inks, per WCAG 2.2 relative luminance.</summary>
+    private static double BestContrast(string hex)
+    {
+        var value = hex.TrimStart('#');
+
+        double Channel(int start)
+        {
+            var srgb = Convert.ToInt32(value.Substring(start, 2), 16) / 255.0;
+            return srgb <= 0.03928 ? srgb / 12.92 : Math.Pow((srgb + 0.055) / 1.055, 2.4);
+        }
+
+        var luminance = 0.2126 * Channel(0) + 0.7152 * Channel(2) + 0.0722 * Channel(4);
+
+        static double Ratio(double a, double b) => (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+
+        return Math.Max(Ratio(luminance, 0.0405), Ratio(luminance, 0.9647));
+    }
+
     [Theory]
     [InlineData("POST",   "/api/competency")]
     [InlineData("PUT",    "/api/competency/1")]
