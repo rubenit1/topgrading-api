@@ -7,10 +7,17 @@ using Topgrading.Api.Services;
 
 namespace Topgrading.Api.Controllers;
 
-/// <summary>Internal staff accounts. Candidates are created through the candidate flow.</summary>
+/// <summary>
+/// Internal staff accounts. Candidates are created through the candidate flow.
+///
+/// The policy is declared on every action instead of on the class, because a class-level
+/// [Authorize] and a method-level one are ANDed, never overridden: with AdminOnly on the class
+/// there is no way to open a single read to the rest of the staff. Everything here is AdminOnly
+/// except the recruiter name list, and a new action without an explicit policy is a review finding.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.AdminOnly)]
+[Authorize]
 public sealed class UserController : ApiControllerBase
 {
     private readonly AppUserRepo _users;
@@ -29,17 +36,27 @@ public sealed class UserController : ApiControllerBase
         _logger    = logger;
     }
 
-    [HttpGet]
+    [HttpGet, Authorize(Policy = AuthPolicy.AdminOnly)]
     public async Task<ActionResult<IEnumerable<UserDto>>> List([FromQuery] string? roleCode)
         => Ok(await _users.ListAsync(roleCode));
 
-    [HttpGet("{id:int}")]
+    /// <summary>
+    /// Los nombres de las reclutadoras, para asignar una vacante. Es la única lectura de esta
+    /// clase abierta a todo el staff: una reclutadora tiene que poder crear un proceso y decir
+    /// quién lo lleva sin depender de que un Admin esté disponible. Devuelve id y nombre y nada
+    /// más — el expediente de la cuenta sigue siendo de administración.
+    /// </summary>
+    [HttpGet("recruiters"), Authorize(Policy = AuthPolicy.Staff)]
+    public async Task<ActionResult<IEnumerable<StaffOptionDto>>> Recruiters()
+        => Ok(await _users.ListRecruiterOptionsAsync());
+
+    [HttpGet("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
     public async Task<ActionResult<UserDto>> Get(int id)
         => await _users.GetAsync(id) is { } user
             ? Ok(user)
             : Problem(ErrorCode.NotFound, "Not found");
 
-    [HttpPost]
+    [HttpPost, Authorize(Policy = AuthPolicy.AdminOnly)]
     public async Task<IActionResult> Create([FromBody] UserCreateDto dto)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
@@ -57,7 +74,7 @@ public sealed class UserController : ApiControllerBase
         return CreatedAtAction(nameof(Get), new { id }, new { id, message = result.Message });
     }
 
-    [HttpPut("{id:int}")]
+    [HttpPut("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
     public async Task<IActionResult> Update(int id, [FromBody] UserUpdateDto dto)
     {
         // Changing your own role is how a sole admin demotes themselves and locks everyone out
@@ -73,7 +90,7 @@ public sealed class UserController : ApiControllerBase
         return Ok(new { message = result.Message });
     }
 
-    [HttpDelete("{id:int}")]
+    [HttpDelete("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
     public async Task<IActionResult> Deactivate(int id)
     {
         // Locking yourself out of the only admin account is not a recoverable mistake.
@@ -92,7 +109,7 @@ public sealed class UserController : ApiControllerBase
     /// Admin-initiated reset for any account, staff included. Generates a password directly
     /// instead of a reset link, so there is nothing to intercept.
     /// </summary>
-    [HttpPost("{id:int}/reset-password")]
+    [HttpPost("{id:int}/reset-password"), Authorize(Policy = AuthPolicy.AdminOnly)]
     public async Task<IActionResult> ResetPassword(int id)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);

@@ -14,6 +14,17 @@ public sealed record UserDto
     public DateTime  CreatedAt          { get; init; }
 }
 
+/// <summary>
+/// Una reclutadora para asignarle una vacante. Sólo id y nombre: el resto del expediente de una
+/// cuenta interna —correo, último ingreso, si debe cambiar contraseña— es de administración, y
+/// asignar un proceso no requiere verlo.
+/// </summary>
+public sealed record StaffOptionDto
+{
+    public int    Id       { get; init; }
+    public string FullName { get; init; } = string.Empty;
+}
+
 public sealed record UserCreateDto
 {
     [Required, MaxLength(200)]

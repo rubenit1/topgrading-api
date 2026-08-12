@@ -1,6 +1,7 @@
 using Dapper;
 using Npgsql;
 using Topgrading.Api.DTOs.User;
+using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Repositories;
 
@@ -38,6 +39,21 @@ public sealed class AppUserRepo
     {
         using var conn = Open();
         return await conn.QueryAsync<UserDto>(Fn, Args("R", roleCode: roleCode));
+    }
+
+    /// <summary>
+    /// Las reclutadoras activas, para el selector de "quién lleva esta vacante". Proyecta sólo
+    /// id y nombre porque la lista la puede leer cualquier miembro del staff, no sólo Admin.
+    /// </summary>
+    public async Task<IEnumerable<StaffOptionDto>> ListRecruiterOptionsAsync()
+    {
+        using var conn = Open();
+        var users = await conn.QueryAsync<UserDto>(Fn, Args("R", roleCode: RoleCode.Recruiter));
+
+        return users
+            .Where(user => user.Active)
+            .Select(user => new StaffOptionDto { Id = user.Id, FullName = user.FullName })
+            .OrderBy(user => user.FullName);
     }
 
     public async Task<UserDto?> GetAsync(int id)

@@ -350,6 +350,72 @@ public sealed class UserTests : IntegrationTest
         Assert.Equal(1, audited);
     }
 
+    // ---------------------------------------------------------------- recruiter options
+
+    [Fact]
+    public async Task A_recruiter_can_read_the_list_of_recruiters_to_assign_a_vacancy()
+    {
+        // The only read of this controller open to all staff. Without it a recruiter cannot
+        // create a process and say who runs it unless an admin is around.
+        var staff = await StaffClientAsync();
+        var mine  = await SeedUserAsync(RoleCode.Recruiter);
+
+        var options = await staff.GetFromJsonAsync<OptionBody[]>("/api/user/recruiters");
+
+        Assert.Contains(options!, option => option.Id == mine);
+        Assert.All(options!, option => Assert.False(string.IsNullOrWhiteSpace(option.FullName)));
+    }
+
+    [Fact]
+    public async Task The_recruiter_list_carries_nothing_but_a_name()
+    {
+        // Assigning a process does not require seeing an account's e-mail or its login history.
+        var staff = await StaffClientAsync();
+        var admin = await SeedUserAsync(RoleCode.Admin);
+
+        var body = await (await staff.GetAsync("/api/user/recruiters")).Content.ReadAsStringAsync();
+
+        Assert.DoesNotContain("email", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("lastLoginAt", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mustChangePassword", body, StringComparison.OrdinalIgnoreCase);
+
+        // Admins run vacancies through recruiters; they are not options themselves.
+        var options = await staff.GetFromJsonAsync<OptionBody[]>("/api/user/recruiters");
+        Assert.DoesNotContain(options!, option => option.Id == admin);
+    }
+
+    [Fact]
+    public async Task A_candidate_cannot_read_the_recruiter_list()
+    {
+        var candidate = _fixture.CreateClientFor(RoleCode.Candidate);
+
+        var response = await candidate.GetAsync("/api/user/recruiters");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_recruiter_list_needs_a_token()
+    {
+        var response = await _fixture.CreateAnonymousClient().GetAsync("/api/user/recruiters");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_deactivated_recruiter_stops_being_offered()
+    {
+        var staff   = await StaffClientAsync();
+        var retired = await SeedUserAsync(RoleCode.Recruiter);
+        await ExecuteAsync("UPDATE app_user SET active = false WHERE id = @retired", new { retired });
+
+        var options = await staff.GetFromJsonAsync<OptionBody[]>("/api/user/recruiters");
+
+        Assert.DoesNotContain(options!, option => option.Id == retired);
+    }
+
+    private sealed record OptionBody(int Id, string FullName);
+
     // ---------------------------------------------------------------- helpers
 
     private async Task<HttpClient> AdminClientAsync() =>
