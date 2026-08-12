@@ -45,6 +45,11 @@ public static class AuditAction
     public const string CandidateEmailChanged  = "CANDIDATE_EMAIL_CHANGED";
     public const string ApplicationViewed      = "APPLICATION_VIEWED";
     public const string ApplicationStatusChanged = "APPLICATION_STATUS_CHANGED";
+    public const string FormSubmitted          = "FORM_SUBMITTED";
+    public const string InterviewSaved         = "INTERVIEW_SAVED";
+    public const string ScoresSaved            = "SCORES_SAVED";
+    public const string CandidateAccepted      = "CANDIDATE_ACCEPTED";
+    public const string CandidateRejected      = "CANDIDATE_REJECTED";
 }
 
 /// <summary>

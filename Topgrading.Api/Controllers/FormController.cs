@@ -1,0 +1,140 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.DTOs.Form;
+using Topgrading.Api.Helpers;
+using Topgrading.Api.Repositories;
+using Topgrading.Api.Services;
+
+namespace Topgrading.Api.Controllers;
+
+/// <summary>
+/// The candidate's own professional history. Saved page by page — the form is long and mostly
+/// filled from a phone — and frozen the moment it is submitted.
+///
+/// The candidate is never taken from the route or the body: it is resolved from the token on
+/// every call. An application id does appear in the path, because one person can have several
+/// processes, and the SQL guard re-checks that it belongs to them.
+/// </summary>
+[ApiController]
+[Route("api/[controller]")]
+[Authorize(Policy = AuthPolicy.CandidateOnly)]
+public sealed class FormController : ApiControllerBase
+{
+    private readonly FormRepo _repo;
+    private readonly AuthRepo _auth;
+
+    public FormController(FormRepo repo, AuthRepo auth)
+    {
+        _repo = repo;
+        _auth = auth;
+    }
+
+    [HttpGet("applications")]
+    public async Task<IActionResult> MyApplications()
+    {
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        return Ok(await _repo.MyApplicationsAsync(candidateId));
+    }
+
+    [HttpGet("{applicationId:int}")]
+    public async Task<IActionResult> Review(int applicationId)
+    {
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        // Ownership is settled first, with one question. The old shape inferred it from empty
+        // result sets, which never happened for an owned application and so proved nothing.
+        var (found, _) = await _repo.ReadableAsync(applicationId, candidateId);
+        if (!found) return Problem(ErrorCode.NotFound, "Not found");
+
+        return Ok(new FormReviewDto
+        {
+            Education    = await _repo.EducationAsync(applicationId, candidateId),
+            Jobs         = await _repo.JobsAsync(applicationId, candidateId),
+            ConsentGiven = await _repo.ConsentGivenAsync(applicationId, candidateId),
+            Blockers     = await _repo.BlockersAsync(applicationId, candidateId)
+        });
+    }
+
+    // ---------------------------------------------------------------- page saves
+
+    [HttpPut("{applicationId:int}/education")]
+    public async Task<IActionResult> SaveEducation(
+        int applicationId, [FromBody] SaveEducationDto dto)
+        => await WriteAsync(applicationId, (repo, candidateId) =>
+               repo.SaveEducationAsync(applicationId, candidateId, dto));
+
+    [HttpDelete("{applicationId:int}/education/{levelId:int}")]
+    public async Task<IActionResult> ClearEducation(int applicationId, short levelId)
+        => await WriteAsync(applicationId, (repo, candidateId) =>
+               repo.ClearEducationAsync(applicationId, candidateId, levelId));
+
+    /// <summary>
+    /// Up to five jobs, addressed by their position in the history. Saving the same slot again
+    /// overwrites it, so going back and correcting a page is the normal path, not an error.
+    /// </summary>
+    [HttpPut("{applicationId:int}/jobs/{sortOrder:int}")]
+    public async Task<IActionResult> SaveJob(
+        int applicationId, short sortOrder, [FromBody] SaveJobDto dto)
+    {
+        if (sortOrder is < 1 or > 5)
+            return Problem(ErrorCode.InvalidPayload, "A history holds at most five jobs.");
+
+        return await WriteAsync(applicationId, (repo, candidateId) =>
+            repo.SaveJobAsync(applicationId, candidateId, sortOrder, dto));
+    }
+
+    [HttpDelete("{applicationId:int}/jobs/{sortOrder:int}")]
+    public async Task<IActionResult> DeleteJob(int applicationId, short sortOrder)
+        => await WriteAsync(applicationId, (repo, candidateId) =>
+               repo.DeleteJobAsync(applicationId, candidateId, sortOrder));
+
+    [HttpPost("{applicationId:int}/consent")]
+    public async Task<IActionResult> AcceptConsent(int applicationId)
+        => await WriteAsync(applicationId, (repo, candidateId) =>
+               repo.AcceptConsentAsync(applicationId, candidateId));
+
+    // ---------------------------------------------------------------- submit
+
+    /// <summary>
+    /// The one-way door. Runs the checks the page saves deliberately let through, computes the
+    /// inconsistency flags from the finished history, and freezes the application.
+    /// </summary>
+    [HttpPost("{applicationId:int}/submit")]
+    public async Task<IActionResult> Submit(int applicationId)
+    {
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var jobs    = await _repo.JobsAsync(applicationId, candidateId);
+        var periods = jobs.Select(j => new JobPeriod(j.SortOrder, j.StartDate, j.EndDate));
+        var flags   = EmploymentFlagCalculator.Calculate(
+            periods, DateOnly.FromDateTime(DateTime.UtcNow));
+
+        var result = await _repo.SubmitAsync(applicationId, candidateId, flags);
+
+        if (!Succeeded(result)) return Problem(result);
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.FormSubmitted, AuditEntity.Application, applicationId, ClientIp);
+
+        return Ok(new { message = result.Message, flags = flags.Count });
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private Task<int?> CandidateIdAsync() => _repo.CandidateIdForUserAsync(CurrentUserId);
+
+    private async Task<IActionResult> WriteAsync(
+        int applicationId, Func<FormRepo, int, Task<ProcMsg>> operation)
+    {
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var result = await operation(_repo, candidateId);
+
+        return Succeeded(result) ? Ok(new { message = result.Message }) : Problem(result);
+    }
+}

@@ -11,8 +11,8 @@ using Topgrading.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Dapper maps monthly_salary -> MonthlySalary without aliasing every column.
-Dapper.DefaultTypeMap.MatchNamesWithUnderscores = true;
+// Column-name mapping plus the DateOnly handler Dapper needs to send employment dates.
+DapperConfiguration.Register();
 
 // The form is plain text; cap the body so a flood costs the rate limiter, not the database.
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 256 * 1024);
@@ -153,6 +153,8 @@ builder.Services.AddScoped<ClientRepo>();
 builder.Services.AddScoped<VacancyRepo>();
 builder.Services.AddScoped<CandidateRepo>();
 builder.Services.AddScoped<ApplicationRepo>();
+builder.Services.AddScoped<FormRepo>();
+builder.Services.AddScoped<EvaluationRepo>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
