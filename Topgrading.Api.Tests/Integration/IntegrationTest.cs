@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http.Json;
 using Dapper;
 using Topgrading.Api.Helpers;
 
@@ -56,6 +58,61 @@ public abstract class IntegrationTest
 
     protected Task<HttpClient> StaffClientAsync() => ClientForAsync(RoleCode.Recruiter);
 
+    // ---------------------------------------------------------------- process fixtures
+
+    /// <summary>
+    /// A client and an open vacancy on the Executive template. Its own client every time: two
+    /// tests sharing one would make each depend on what the other did to it.
+    /// </summary>
+    protected async Task<int> SeedVacancyAsync(HttpClient staff)
+    {
+        var client = await staff.PostAsJsonAsync("/api/client",
+            new { name = $"Cliente {Guid.NewGuid():N}"[..24] });
+        Assert.Equal(HttpStatusCode.Created, client.StatusCode);
+        var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var templateId  = await QuerySingleAsync<short>(
+            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+        var recruiterId = await SeedUserAsync(RoleCode.Recruiter);
+
+        var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
+        });
+        Assert.Equal(HttpStatusCode.Created, vacancy.StatusCode);
+
+        return (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+    }
+
+    /// <summary>Enrols a new candidate into an existing vacancy and returns their application.</summary>
+    protected async Task<int> EnrolCandidateAsync(
+        HttpClient staff, int vacancyId, string fullName = "Ana López")
+    {
+        var enrolled = await staff.PostAsJsonAsync("/api/candidate/enrol", new
+        {
+            nationalId = string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString())),
+            fullName,
+            email = $"cand-{Guid.NewGuid():N}@example.com",
+            vacancyId
+        });
+        Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
+
+        return (await enrolled.Content.ReadFromJsonAsync<EnrolBody>())!.ApplicationId;
+    }
+
+    /// <summary>
+    /// Marks the form as sent. Written straight to the table because the states the evaluation
+    /// and the Snapshot need come from the candidate's own progress, not from a staff endpoint.
+    /// </summary>
+    protected Task SubmitAsync(int applicationId, string statusCode = "INTERVIEWING") =>
+        ExecuteAsync(
+            @"UPDATE application SET submitted_at = now(),
+                  status_id = (SELECT id FROM application_status WHERE code = @statusCode)
+               WHERE id = @applicationId", new { applicationId, statusCode });
+
     /// <summary>The problem+json body: every error carries its registry code.</summary>
     protected sealed record ProblemBody(int Status, int ErrorCode);
+
+    protected sealed record CreatedBody(int Id, string Message);
+    protected sealed record EnrolBody(int CandidateId, int ApplicationId);
 }

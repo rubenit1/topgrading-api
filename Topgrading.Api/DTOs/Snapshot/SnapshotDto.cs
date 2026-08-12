@@ -29,6 +29,9 @@ public sealed record SnapshotDto
 public sealed record SnapshotHeaderDto
 {
     public int       ApplicationId     { get; init; }
+    /// <summary>Not for display: what a comparison checks before drawing two people together.</summary>
+    public int       VacancyId         { get; init; }
+    public int       ClientId          { get; init; }
     public string    CandidateName     { get; init; } = string.Empty;
     public string    ClientName        { get; init; } = string.Empty;
     public string    PositionName      { get; init; } = string.Empty;

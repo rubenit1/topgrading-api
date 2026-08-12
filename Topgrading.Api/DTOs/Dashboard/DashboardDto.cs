@@ -37,6 +37,6 @@ public sealed record FlaggedApplicationDto
     public DateTime? SubmittedAt   { get; init; }
     public long      FlagCount     { get; init; }
     /// <summary>The flag codes present, so the list can be read without a second call.</summary>
-    public string    FlagCodes     { get; init; } = string.Empty;
+    public string[]  FlagCodes     { get; init; } = [];
     public long      TotalCount    { get; init; }
 }

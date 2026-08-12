@@ -31,6 +31,8 @@ public sealed class SnapshotRepo
         return (new SnapshotHeaderDto
         {
             ApplicationId     = row.ApplicationId!.Value,
+            VacancyId         = row.VacancyId ?? 0,
+            ClientId          = row.ClientId ?? 0,
             CandidateName     = row.CandidateName ?? string.Empty,
             ClientName        = row.ClientName ?? string.Empty,
             PositionName      = row.PositionName ?? string.Empty,
@@ -61,6 +63,8 @@ public sealed class SnapshotRepo
     private sealed record HeaderRow
     {
         public int?      ApplicationId     { get; init; }
+        public int?      VacancyId         { get; init; }
+        public int?      ClientId          { get; init; }
         public string?   CandidateName     { get; init; }
         public string?   ClientName        { get; init; }
         public string?   PositionName      { get; init; }

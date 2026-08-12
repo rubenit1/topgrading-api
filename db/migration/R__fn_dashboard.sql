@@ -83,7 +83,7 @@ RETURNS TABLE (
     status_name    varchar,
     submitted_at   timestamptz,
     flag_count     bigint,
-    flag_codes     varchar,
+    flag_codes     varchar[],
     total_count    bigint
 )
 LANGUAGE sql
@@ -92,7 +92,7 @@ AS $$
         SELECT a.id, u.full_name, v.position_name, cl.name AS client_name,
                st.code AS status_code, st.name AS status_name, a.submitted_at,
                count(f.id) AS flag_count,
-               string_agg(DISTINCT ft.code, ', ' ORDER BY ft.code)::varchar AS flag_codes
+               array_agg(DISTINCT ft.code) AS flag_codes
           FROM application a
           JOIN application_flag f ON f.application_id = a.id
           JOIN flag_type ft ON ft.id = f.flag_type_id
@@ -109,6 +109,9 @@ AS $$
            count(*) OVER () AS total_count
       FROM flagged f
      ORDER BY f.submitted_at DESC NULLS LAST, f.id DESC
-     LIMIT  GREATEST(p_page_size, 1)
-    OFFSET (GREATEST(p_page, 1) - 1) * GREATEST(p_page_size, 1);
+     -- The ceiling is repeated here on purpose: the DTO's [Range] guards the HTTP door, this
+     -- guards the function. And the offset is bigint — computed in integer, a large page
+     -- overflows and the caller gets a 500 with no error code instead of an empty page.
+     LIMIT  LEAST(GREATEST(p_page_size, 1), 100)
+    OFFSET (GREATEST(p_page, 1)::bigint - 1) * LEAST(GREATEST(p_page_size, 1), 100);
 $$;

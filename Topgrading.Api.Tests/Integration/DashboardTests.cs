@@ -95,7 +95,8 @@ public sealed class DashboardTests : IntegrationTest
 
         var row = Assert.Single(flagged!.Where(f => f.ApplicationId == applicationId));
         Assert.Equal(1, row.FlagCount);
-        Assert.Contains(FlagCode.EmploymentGap, row.FlagCodes);
+        // A real array, not a string to be split: the caller iterates codes instead of parsing.
+        Assert.Equal([FlagCode.EmploymentGap], row.FlagCodes);
         Assert.Equal("Ana López", row.CandidateName);
         Assert.True(row.TotalCount >= 1);
     }
@@ -117,6 +118,8 @@ public sealed class DashboardTests : IntegrationTest
     [InlineData("page=0")]
     [InlineData("pageSize=0")]
     [InlineData("pageSize=101")]
+    // Unbounded, this reached the function and overflowed the offset: a 500 with no error code.
+    [InlineData("page=2147483647")]
     public async Task A_page_outside_the_limits_is_refused(string query)
     {
         var staff = await StaffClientAsync();
@@ -130,37 +133,8 @@ public sealed class DashboardTests : IntegrationTest
 
     private async Task<int> SeedApplicationAsync(HttpClient staff, bool submitted)
     {
-        var client = await staff.PostAsJsonAsync("/api/client",
-            new { name = $"Cliente {Guid.NewGuid():N}"[..24] });
-        Assert.Equal(HttpStatusCode.Created, client.StatusCode);
-        var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
-
-        var templateId  = await QuerySingleAsync<short>(
-            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
-        var recruiterId = await SeedUserAsync(RoleCode.Recruiter);
-
-        var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
-        {
-            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
-        });
-        Assert.Equal(HttpStatusCode.Created, vacancy.StatusCode);
-        var vacancyId = (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
-
-        var enrolled = await staff.PostAsJsonAsync("/api/candidate/enrol", new
-        {
-            nationalId = string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString())),
-            fullName = "Ana López", email = $"cand-{Guid.NewGuid():N}@example.com", vacancyId
-        });
-        Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
-        var applicationId = (await enrolled.Content.ReadFromJsonAsync<EnrolBody>())!.ApplicationId;
-
-        if (submitted)
-        {
-            await ExecuteAsync(
-                @"UPDATE application SET submitted_at = now(),
-                      status_id = (SELECT id FROM application_status WHERE code = 'INTERVIEWING')
-                   WHERE id = @applicationId", new { applicationId });
-        }
+        var applicationId = await EnrolCandidateAsync(staff, await SeedVacancyAsync(staff));
+        if (submitted) await SubmitAsync(applicationId);
 
         return applicationId;
     }
@@ -174,8 +148,5 @@ public sealed class DashboardTests : IntegrationTest
 
     private sealed record FlaggedBody(int ApplicationId, string CandidateName, string PositionName,
                                       string ClientName, string StatusCode, DateTime? SubmittedAt,
-                                      long FlagCount, string FlagCodes, long TotalCount);
-
-    private sealed record EnrolBody(int CandidateId, int ApplicationId);
-    private sealed record CreatedBody(int Id, string Message);
+                                      long FlagCount, string[] FlagCodes, long TotalCount);
 }

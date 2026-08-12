@@ -64,11 +64,20 @@ public sealed class SnapshotController : ApiControllerBase
 
         var today = BusinessClock.Today;
         var loaded = new List<(SnapshotHeaderDto, IReadOnlyList<SnapshotJobRow>, IReadOnlyList<SnapshotFlagDto>)>();
+        int? vacancyId = null;
 
         foreach (var applicationId in applicationIds)
         {
             var (header, code) = await _repo.HeaderAsync(applicationId);
             if (header is null) return Problem(code!.Value, "Snapshot unavailable");
+
+            // One sheet, one shortlist for one vacancy. Mixing them would hand a client company a
+            // page naming a second client, the position being filled there, and a rival's salary
+            // history folded into the shared axis — from one wrong id in a query string.
+            vacancyId ??= header.VacancyId;
+            if (header.VacancyId != vacancyId)
+                return Problem(ErrorCode.BusinessRule, "Mixed comparison",
+                    "All compared applications must belong to the same vacancy.");
 
             loaded.Add((header, await _repo.JobsAsync(applicationId), await _repo.FlagsAsync(applicationId)));
         }
@@ -101,17 +110,21 @@ public sealed class SnapshotController : ApiControllerBase
         ids = [];
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
+        var parts = raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+        // Counted before parsing: a caller pasting a thousand ids gets one comparison instead of
+        // a thousand iterations of work thrown away at the end.
+        if (parts.Length is < MinCompared or > MaxCompared) return false;
+
         var parsed = new List<int>();
 
-        foreach (var part in raw.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        foreach (var part in parts)
         {
             if (!int.TryParse(part, out var id) || id <= 0) return false;
             if (parsed.Contains(id)) return false;
 
             parsed.Add(id);
         }
-
-        if (parsed.Count is < MinCompared or > MaxCompared) return false;
 
         ids = parsed;
         return true;

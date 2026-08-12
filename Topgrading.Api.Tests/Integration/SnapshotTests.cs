@@ -108,7 +108,7 @@ public sealed class SnapshotTests : IntegrationTest
     {
         var staffId = await SeedUserAsync(RoleCode.Recruiter);
         var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
-        var applicationId = await SeedApplicationAsync(staff, submitted: true);
+        var applicationId = await SeedHistoryAsync(staff, await SeedVacancyAsync(staff), submitted: true);
 
         await staff.GetAsync($"/api/snapshot/{applicationId}");
 
@@ -141,9 +141,10 @@ public sealed class SnapshotTests : IntegrationTest
     [Fact]
     public async Task Compared_candidates_are_drawn_on_one_shared_scale()
     {
-        var staff = await StaffClientAsync();
-        var modest = await SeedApplicationAsync(staff, submitted: true, salaryFactor: 1);
-        var senior = await SeedApplicationAsync(staff, submitted: true, salaryFactor: 6);
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var modest = await SeedHistoryAsync(staff, vacancyId, submitted: true, salaryFactor: 1);
+        var senior = await SeedHistoryAsync(staff, vacancyId, submitted: true, salaryFactor: 6);
 
         var comparison = await staff.GetFromJsonAsync<ComparisonBody>(
             $"/api/snapshot/compare?ids={modest},{senior}");
@@ -163,53 +164,89 @@ public sealed class SnapshotTests : IntegrationTest
     public async Task A_comparison_refuses_as_a_whole_if_one_candidate_has_not_submitted()
     {
         // Half a sheet is worse than none: the recruiter would send it without noticing.
-        var staff = await StaffClientAsync();
-        var ready   = await SeedApplicationAsync(staff, submitted: true);
-        var pending = await SeedApplicationAsync(staff, submitted: false);
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var ready   = await SeedHistoryAsync(staff, vacancyId, submitted: true);
+        var pending = await SeedHistoryAsync(staff, vacancyId, submitted: false);
 
         var response = await staff.GetAsync($"/api/snapshot/compare?ids={ready},{pending}");
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Candidates_of_different_vacancies_are_not_put_on_the_same_sheet()
+    {
+        // This sheet is emailed to a client company. Mixing vacancies would name a second client
+        // on it, say what position is being filled there, and fold a rival's salary history into
+        // the shared axis — all from one wrong id in a query string.
+        var staff = await StaffClientAsync();
+        var here  = await SeedHistoryAsync(staff, await SeedVacancyAsync(staff), submitted: true);
+        var there = await SeedHistoryAsync(staff, await SeedVacancyAsync(staff), submitted: true);
+
+        var response = await staff.GetAsync($"/api/snapshot/compare?ids={here},{there}");
+        var problem  = await response.Content.ReadFromJsonAsync<ProblemBody>();
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal(ErrorCode.BusinessRule, problem!.ErrorCode);
+    }
+
+    [Fact]
+    public async Task An_unknown_candidate_in_a_comparison_is_not_found_and_leaves_no_trace()
+    {
+        var staffId = await SeedUserAsync(RoleCode.Recruiter);
+        var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
+        var known   = await SeedHistoryAsync(staff, await SeedVacancyAsync(staff), submitted: true);
+
+        var response = await staff.GetAsync($"/api/snapshot/compare?ids={known},999999");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        // Nothing was drawn, so nothing should look in the log as though it had been.
+        var audited = await QuerySingleAsync<int>(
+            @"SELECT count(*) FROM audit_event
+               WHERE action = @action AND app_user_id = @staffId",
+            new { action = AuditAction.SnapshotGenerated, staffId });
+        Assert.Equal(0, audited);
+    }
+
+    [Fact]
+    public async Task A_comparison_leaves_a_trace_for_every_candidate_on_the_sheet()
+    {
+        var staffId   = await SeedUserAsync(RoleCode.Recruiter);
+        var staff     = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
+        var vacancyId = await SeedVacancyAsync(staff);
+        var first  = await SeedHistoryAsync(staff, vacancyId, submitted: true);
+        var second = await SeedHistoryAsync(staff, vacancyId, submitted: true);
+
+        await staff.GetAsync($"/api/snapshot/compare?ids={first},{second}");
+
+        var audited = await QueryAsync<int>(
+            @"SELECT entity_id FROM audit_event
+               WHERE action = @action AND app_user_id = @staffId ORDER BY entity_id",
+            new { action = AuditAction.SnapshotGenerated, staffId });
+
+        Assert.Equal(new[] { first, second }.OrderBy(id => id), audited);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private async Task<(HttpClient Staff, int ApplicationId)> SeedAsync(bool submitted = true)
     {
-        var staff = await StaffClientAsync();
-        return (staff, await SeedApplicationAsync(staff, submitted));
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+
+        return (staff, await SeedHistoryAsync(staff, vacancyId, submitted));
     }
 
     /// <summary>
-    /// Three jobs at two different employers, one still current, with a year uncovered in the
-    /// middle: enough history for every band of the chart to have something to draw.
+    /// Three jobs at three employers, one still current, with a year uncovered in the middle:
+    /// enough history for every band of the chart to have something to draw.
     /// </summary>
-    private async Task<int> SeedApplicationAsync(
-        HttpClient staff, bool submitted, int salaryFactor = 1)
+    private async Task<int> SeedHistoryAsync(
+        HttpClient staff, int vacancyId, bool submitted, int salaryFactor = 1)
     {
-        var client = await staff.PostAsJsonAsync("/api/client",
-            new { name = $"Cliente {Guid.NewGuid():N}"[..24] });
-        Assert.Equal(HttpStatusCode.Created, client.StatusCode);
-        var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
-
-        var templateId  = await QuerySingleAsync<short>(
-            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
-        var recruiterId = await SeedUserAsync(RoleCode.Recruiter);
-
-        var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
-        {
-            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
-        });
-        Assert.Equal(HttpStatusCode.Created, vacancy.StatusCode);
-        var vacancyId = (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
-
-        var enrolled = await staff.PostAsJsonAsync("/api/candidate/enrol", new
-        {
-            nationalId = string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString())),
-            fullName = "Ana López", email = $"cand-{Guid.NewGuid():N}@example.com", vacancyId
-        });
-        Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
-        var applicationId = (await enrolled.Content.ReadFromJsonAsync<EnrolBody>())!.ApplicationId;
+        var applicationId = await EnrolCandidateAsync(staff, vacancyId);
 
         await ExecuteAsync(
             @"INSERT INTO job (application_id, sort_order, company_name, position_name, start_date,
@@ -230,13 +267,7 @@ public sealed class SnapshotTests : IntegrationTest
                 high = 25000m * salaryFactor
             });
 
-        if (submitted)
-        {
-            await ExecuteAsync(
-                @"UPDATE application SET submitted_at = now(),
-                      status_id = (SELECT id FROM application_status WHERE code = 'INTERVIEWING')
-                   WHERE id = @applicationId", new { applicationId });
-        }
+        if (submitted) await SubmitAsync(applicationId);
 
         return applicationId;
     }
@@ -259,7 +290,4 @@ public sealed class SnapshotTests : IntegrationTest
     private sealed record FlagBody(string Code, string Name, string? Detail);
     private sealed record ComparisonBody(DateOnly GeneratedOn, TimelineBody Timeline,
                                          SalaryBody Salary, SnapshotBody[] Snapshots);
-
-    private sealed record EnrolBody(int CandidateId, int ApplicationId);
-    private sealed record CreatedBody(int Id, string Message);
 }

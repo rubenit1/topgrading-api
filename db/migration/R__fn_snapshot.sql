@@ -16,6 +16,8 @@
 CREATE OR REPLACE FUNCTION fn_snapshot_header(p_application_id integer)
 RETURNS TABLE (
     application_id     integer,
+    vacancy_id         integer,
+    client_id          integer,
     candidate_name     varchar,
     client_name        varchar,
     position_name      varchar,
@@ -38,23 +40,26 @@ BEGIN
       FROM application a WHERE a.id = p_application_id AND a.active;
 
     IF NOT COALESCE(v_exists, false) THEN
-        RETURN QUERY SELECT NULL::integer, NULL::varchar, NULL::varchar, NULL::varchar,
-                            NULL::varchar, NULL::varchar, NULL::timestamptz, NULL::numeric,
-                            NULL::smallint, NULL::text, NULL::timestamptz, 40401;
+        RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
+                            NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar,
+                            NULL::timestamptz, NULL::numeric, NULL::smallint, NULL::text,
+                            NULL::timestamptz, 40401;
         RETURN;
     END IF;
 
     IF v_submitted IS NULL THEN
-        RETURN QUERY SELECT NULL::integer, NULL::varchar, NULL::varchar, NULL::varchar,
-                            NULL::varchar, NULL::varchar, NULL::timestamptz, NULL::numeric,
-                            NULL::smallint, NULL::text, NULL::timestamptz, 40903;
+        RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
+                            NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar,
+                            NULL::timestamptz, NULL::numeric, NULL::smallint, NULL::text,
+                            NULL::timestamptz, 40903;
         RETURN;
     END IF;
 
     RETURN QUERY
         -- The DPI is deliberately absent: this header is what gets exported and sent to the
         -- client company, and their identity document is not theirs to receive.
-        SELECT a.id, u.full_name, cl.name, v.position_name, st.code, st.name, a.submitted_at,
+        SELECT a.id, a.vacancy_id, cl.id, u.full_name, cl.name, v.position_name,
+               st.code, st.name, a.submitted_at,
                (SELECT round(avg(s.score), 2) FROM application_competency_score s
                  WHERE s.application_id = a.id),
                e.exam_score, e.decision_reason, e.decided_at, NULL::integer
@@ -70,6 +75,9 @@ END;
 $$;
 
 -- ---------------------------------------------------------------- the blocks
+-- INVARIANT: these two have no guard of their own. Nothing calls them without fn_snapshot_header
+-- answering first, and that is what refuses an unsubmitted or soft-deleted application. Calling
+-- them directly would draw a history that is still being edited.
 -- One row per job, in the order they are drawn: chronological, not the order the candidate
 -- happened to type them in. Each block carries its own colour for the performance band, so the
 -- renderer never has to guess a palette.

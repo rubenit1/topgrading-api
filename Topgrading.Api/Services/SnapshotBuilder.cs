@@ -32,6 +32,13 @@ public static class SnapshotBuilder
     /// <summary>Enough ticks to read a trajectory, few enough to fit a one-page export.</summary>
     private const int TargetSalaryTicks = 5;
 
+    /// <summary>
+    /// No axis step below Q100. Two jobs paid Q8,000.33 and Q8,000.34 derive a step of two
+    /// tenths of a cent, and the reader gets an axis of thousandths of a Quetzal on a chart
+    /// whose whole point is reading a salary staircase.
+    /// </summary>
+    private const decimal MinimumSalaryStep = 100m;
+
     public static SnapshotDto Build(
         SnapshotHeaderDto header,
         IReadOnlyList<SnapshotJobRow> jobs,
@@ -198,9 +205,9 @@ public static class SnapshotBuilder
         var magnitude = (decimal)Math.Pow(10, Math.Floor(Math.Log10((double)rough)));
 
         foreach (var multiple in new[] { 1m, 2m, 2.5m, 5m })
-            if (rough <= multiple * magnitude) return multiple * magnitude;
+            if (rough <= multiple * magnitude) return Math.Max(multiple * magnitude, MinimumSalaryStep);
 
-        return 10m * magnitude;
+        return Math.Max(10m * magnitude, MinimumSalaryStep);
     }
 
     /// <summary>A, B … Z, then AA, AB — five jobs never reach it, but the axis should not break.</summary>

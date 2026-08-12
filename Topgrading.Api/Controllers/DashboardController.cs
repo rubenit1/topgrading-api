@@ -18,6 +18,13 @@ public sealed class DashboardController : ApiControllerBase
 {
     private readonly DashboardRepo _repo;
 
+    /// <summary>
+    /// Far beyond any real list, and short of the overflow: `int.MaxValue` multiplied by the page
+    /// size overflows the offset inside the function, which answers a 500 with no error code
+    /// instead of an empty page.
+    /// </summary>
+    private const int MaxPage = 100_000;
+
     public DashboardController(DashboardRepo repo) => _repo = repo;
 
     [HttpGet]
@@ -30,7 +37,7 @@ public sealed class DashboardController : ApiControllerBase
 
     [HttpGet("flagged")]
     public async Task<ActionResult<IEnumerable<FlaggedApplicationDto>>> Flagged(
-        [FromQuery, Range(1, int.MaxValue)] int page = 1,
+        [FromQuery, Range(1, MaxPage)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
         => Ok(await _repo.FlaggedAsync(page, pageSize));
 }
