@@ -62,3 +62,22 @@ public sealed record EnrolResultDto
     public bool   CredentialsSent { get; init; }
     public string Message         { get; init; } = string.Empty;
 }
+
+public sealed record CreateCandidateDto
+{
+    [Required, RegularExpression(@"^\d{13}$", ErrorMessage = "The DPI must be 13 digits.")]
+    public string NationalId { get; init; } = string.Empty;
+
+    [Required, MaxLength(200)]
+    public string FullName { get; init; } = string.Empty;
+
+    [Required, EmailAddress, MaxLength(254)]
+    public string Email { get; init; } = string.Empty;
+}
+
+public sealed record CreateCandidateResultDto
+{
+    public int    CandidateId     { get; init; }
+    public bool   CredentialsSent { get; init; }
+    public string Message         { get; init; } = string.Empty;
+}

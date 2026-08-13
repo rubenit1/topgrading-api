@@ -463,3 +463,73 @@ BEGIN
     END IF;
 END;
 $$;
+
+-- ---------------------------------------------------------------- independent candidate creation
+-- Creates a person in the global pool without attaching them to any vacancy immediately.
+-- If the candidate already exists (by DPI), returns code 40901 with their candidate_id.
+CREATE OR REPLACE FUNCTION fn_candidate_create(
+    p_national_id   varchar,
+    p_full_name     varchar,
+    p_email         varchar,
+    p_password_hash varchar,
+    p_expires_at    timestamptz,
+    p_actor_id      integer
+)
+RETURNS TABLE (
+    message            varchar,
+    code               integer,
+    candidate_id       integer,
+    app_user_id        integer,
+    credentials_needed boolean
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_candidate  candidate%ROWTYPE;
+    v_user_id    integer;
+    v_role_id    smallint;
+BEGIN
+    IF p_national_id IS NULL OR btrim(p_national_id) = ''
+       OR p_full_name IS NULL OR btrim(p_full_name) = ''
+       OR p_email IS NULL OR btrim(p_email) = '' THEN
+        RETURN QUERY SELECT 'Required fields are missing.'::varchar, 40001,
+            NULL::integer, NULL::integer, false;
+        RETURN;
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtext(btrim(p_national_id)));
+
+    SELECT * INTO v_candidate FROM candidate c
+     WHERE c.national_id = btrim(p_national_id) FOR UPDATE;
+
+    IF FOUND THEN
+        RETURN QUERY SELECT 'This candidate is already registered in the database.'::varchar, 40901,
+            v_candidate.id, v_candidate.app_user_id, false;
+        RETURN;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM app_user u WHERE lower(u.email) = lower(btrim(p_email))) THEN
+        RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40901,
+            NULL::integer, NULL::integer, false;
+        RETURN;
+    END IF;
+
+    SELECT r.id INTO v_role_id FROM role r WHERE r.code = 'CANDIDATE';
+
+    INSERT INTO app_user (full_name, email, password_hash, role_id,
+                          must_change_password, password_expires_at, created_by)
+    VALUES (btrim(p_full_name), lower(btrim(p_email)), p_password_hash, v_role_id,
+            true, p_expires_at, p_actor_id)
+    RETURNING app_user.id INTO v_user_id;
+
+    INSERT INTO candidate (app_user_id, national_id, created_by)
+    VALUES (v_user_id, btrim(p_national_id), p_actor_id)
+    RETURNING candidate.id INTO v_candidate.id;
+
+    INSERT INTO credential_delivery (app_user_id, sent_by) VALUES (v_user_id, p_actor_id);
+
+    RETURN QUERY SELECT 'Candidate registered in pool.'::varchar, NULL::integer,
+        v_candidate.id, v_user_id, true;
+END;
+$$;
+

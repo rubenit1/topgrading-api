@@ -60,6 +60,20 @@ public sealed class CandidateRepo
             }))!;
     }
 
+    public async Task<EnrolRow> CreateAsync(
+        CreateCandidateDto dto, string passwordHash, DateTime expiresAt, int actorId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<EnrolRow>(
+            @"SELECT * FROM fn_candidate_create(@nationalId, @fullName, @email,
+                                                @passwordHash, @expiresAt, @actorId)",
+            new
+            {
+                nationalId = dto.NationalId, fullName = dto.FullName, email = dto.Email,
+                passwordHash, expiresAt, actorId
+            }))!;
+    }
+
     /// <summary>
     /// Keyed by candidate id, not by account id: the two come from independent sequences, so a
     /// generic "user id" parameter here would let one be passed where the other is expected and

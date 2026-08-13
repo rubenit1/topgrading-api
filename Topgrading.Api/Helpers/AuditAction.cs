@@ -39,6 +39,7 @@ public static class AuditAction
     public const string VacancyCompetenciesSet = "VACANCY_COMPETENCIES_SET";
     public const string VacancyCultureQuestionsSet = "VACANCY_CULTURE_QUESTIONS_SET";
     public const string CandidateSearched      = "CANDIDATE_SEARCHED";
+    public const string CandidateCreated       = "CANDIDATE_CREATED";
     public const string CandidateEnrolled      = "CANDIDATE_ENROLLED";
     public const string CredentialsResent      = "CREDENTIALS_RESENT";
     public const string CandidateViewed        = "CANDIDATE_VIEWED";

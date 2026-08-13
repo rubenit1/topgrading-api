@@ -122,6 +122,43 @@ public sealed class CandidateController : ApiControllerBase
     }
 
     /// <summary>
+    /// Registers a candidate in the global pool without enrolling them in a vacancy immediately.
+    /// </summary>
+    [HttpPost("create")]
+    public async Task<IActionResult> Create([FromBody] CreateCandidateDto dto)
+    {
+        var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
+
+        var row = await _repo.CreateAsync(dto, credential.Hash, credential.ExpiresAt, CurrentUserId);
+        var result = new ProcMsg(row.Message, row.Code);
+        if (!Succeeded(result)) return Problem(result);
+
+        if (row.CredentialsNeeded)
+        {
+            _logger.LogInformation("Candidate account {CandidateId} registered in global pool", row.CandidateId);
+            try
+            {
+                await _email.SendCandidateCredentialsAsync(dto.Email, dto.FullName, credential.Plain, "el banco de talentos");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send initial candidate credentials email to {Email}", dto.Email);
+            }
+        }
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CandidateCreated, AuditEntity.Candidate,
+            row.CandidateId, ClientIp);
+
+        return Ok(new CreateCandidateResultDto
+        {
+            CandidateId     = row.CandidateId!.Value,
+            CredentialsSent = row.CredentialsNeeded,
+            Message         = row.Message ?? string.Empty
+        });
+    }
+
+    /// <summary>
     /// Regenerates the password and mails it again. Restricted to candidate accounts by the
     /// SQL function: a recruiter must never be able to reset staff credentials this way.
     /// </summary>
