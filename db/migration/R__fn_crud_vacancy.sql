@@ -381,11 +381,17 @@ END;
 $$;
 
 -- ---------------------------------------------------------------- culture questions
+DROP FUNCTION IF EXISTS fn_vacancy_culture_question_list(integer);
+
 CREATE OR REPLACE FUNCTION fn_vacancy_culture_question_list(p_vacancy_id integer)
-RETURNS TABLE (id integer, question_text text, sort_order smallint)
+RETURNS TABLE (id integer, question_text text, sort_order smallint, frozen boolean)
 LANGUAGE sql
 AS $$
-    SELECT q.id, q.question_text, q.sort_order
+    SELECT q.id, q.question_text, q.sort_order,
+           EXISTS (
+               SELECT 1 FROM application_culture_answer a
+               WHERE a.vacancy_id = p_vacancy_id
+           ) AS frozen
     FROM vacancy_culture_question q
     WHERE q.vacancy_id = p_vacancy_id AND q.active
     ORDER BY q.sort_order;

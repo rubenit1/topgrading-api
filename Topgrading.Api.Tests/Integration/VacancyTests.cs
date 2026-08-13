@@ -449,12 +449,17 @@ public sealed class VacancyTests : IntegrationTest
     [Fact]
     public async Task Culture_questions_freeze_once_they_have_answers()
     {
-        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var staff = await StaffClientAsync();
         var (_, vacancyId) = await SeedVacancyAsync(staff);
         var applicationId = await SeedApplicationAsync(vacancyId);
 
         await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
             new { questions = new[] { "¿Qué ambiente te funciona mejor?" } });
+
+        var before = await staff.GetFromJsonAsync<CultureQuestionBody[]>(
+            $"/api/vacancy/{vacancyId}/culturequestions");
+        Assert.Single(before!);
+        Assert.False(before![0].Frozen);
 
         var questionId = await QuerySingleAsync<int>(
             "SELECT id FROM vacancy_culture_question WHERE vacancy_id = @vacancyId", new { vacancyId });
@@ -464,6 +469,11 @@ public sealed class VacancyTests : IntegrationTest
                   (application_id, vacancy_id, vacancy_culture_question_id, answer_text)
               VALUES (@applicationId, @vacancyId, @questionId, 'Una respuesta.')",
             new { applicationId, vacancyId, questionId });
+
+        var after = await staff.GetFromJsonAsync<CultureQuestionBody[]>(
+            $"/api/vacancy/{vacancyId}/culturequestions");
+        Assert.Single(after!);
+        Assert.True(after![0].Frozen);
 
         var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
             new { questions = new[] { "Otra pregunta." } });
@@ -786,5 +796,5 @@ public sealed class VacancyTests : IntegrationTest
     private sealed record CreatedBody(int Id, string Message);
     private sealed record VacancyBody(int Id, string PositionName, short PositionTemplateId, bool Open);
     private sealed record VacancyCompetencyBody(short CompetencyId, short Number, string Name, bool Scored);
-    private sealed record CultureQuestionBody(int Id, string QuestionText, short SortOrder);
+    private sealed record CultureQuestionBody(int Id, string QuestionText, short SortOrder, bool Frozen);
 }

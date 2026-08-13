@@ -86,6 +86,7 @@ public sealed record CultureQuestionDto
     public int    Id           { get; init; }
     public string QuestionText { get; init; } = string.Empty;
     public short  SortOrder    { get; init; }
+    public bool   Frozen       { get; init; }
 }
 
 /// <summary>
