@@ -1,0 +1,81 @@
+# Despliegue de la API a Azure App Service (nativo, sin contenedor).
+#
+# El orden es deliberado: pruebas → migraciones → publicar.
+#
+# Las migraciones van ANTES de publicar para que un despliegue se detenga si una falla, en vez de
+# dejar la aplicación nueva contra una base vieja. La consecuencia a respetar: durante unos
+# segundos la base está adelantada respecto del código que corre, así que las migraciones deben
+# ser compatibles hacia atrás — agregar antes de quitar, y nunca borrar una columna en la misma
+# versión que deja de usarse.
+
+name: Desplegar API
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+env:
+  APP: topgrading-api-gt
+  DOTNET: '8.0.x'
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET }}
+      # Los tests de integración levantan Postgres con Testcontainers; el runner ya trae Docker.
+      - run: dotnet test --configuration Release
+
+  migrar:
+    needs: pruebas
+    runs-on: ubuntu-latest
+    environment: produccion
+    steps:
+      - uses: actions/checkout@v4
+
+      # `info` primero: deja escrito en el registro del pipeline qué se va a aplicar, antes de
+      # aplicarlo. Sin esto, la única forma de saber qué cambió es mirar la base después.
+      - name: Qué migraciones faltan
+        run: |
+          docker run --rm -v "$PWD/db/migration:/flyway/sql:ro" flyway/flyway:11-alpine \
+            -url="${{ secrets.FLYWAY_URL }}" -user="${{ secrets.FLYWAY_USER }}" \
+            -password="${{ secrets.FLYWAY_PASSWORD }}" -connectRetries=5 info
+
+      - name: Aplicarlas
+        run: |
+          docker run --rm -v "$PWD/db/migration:/flyway/sql:ro" flyway/flyway:11-alpine \
+            -url="${{ secrets.FLYWAY_URL }}" -user="${{ secrets.FLYWAY_USER }}" \
+            -password="${{ secrets.FLYWAY_PASSWORD }}" -connectRetries=5 migrate
+
+  publicar:
+    needs: migrar
+    runs-on: ubuntu-latest
+    environment: produccion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET }}
+
+      - run: dotnet publish Topgrading.Api/Topgrading.Api.csproj -c Release -o publicado
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.APP }}
+          publish-profile: ${{ secrets.AZURE_PUBLISH_PROFILE }}
+          package: publicado
+
+      # Que responda no es lo mismo que que arrancó: /health toca la base.
+      - name: Comprobar que quedó viva
+        run: |
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://${APP}.azurewebsites.net/health" || true)
+            if [ "$code" = "200" ]; then echo "salud OK"; exit 0; fi
+            sleep 10
+          done
+          echo "La API no respondió 200 en /health tras el despliegue"; exit 1
