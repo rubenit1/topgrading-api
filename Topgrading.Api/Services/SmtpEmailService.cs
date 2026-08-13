@@ -62,14 +62,14 @@ public class SmtpEmailService : IEmailService
             <body style="font-family: system-ui, -apple-system, sans-serif; background-color: #f6f7f9; color: #1a1f27; padding: 24px;">
               <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #dfe3e8; border-radius: 8px; padding: 32px;">
                 <h2 style="color: #0C2B6B; margin-top: 0;">Restablecer su contraseña</h2>
-                <p>Ha solicitado restablecer su contraseña de acceso a la plataforma Topgrading de <strong>Assertive Selection</strong>.</p>
+                <p>Ha solicitado restablecer su contraseña de acceso a la plataforma de <strong>Assertive Selection</strong>.</p>
                 <p>Haga clic en el siguiente botón para elegir una nueva contraseña:</p>
                 <div style="margin: 28px 0; text-align: center;">
                   <a href="{resetUrl}" style="background-color: #0C2B6B; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: 600; display: inline-block;">Restablecer mi contraseña</a>
                 </div>
                 <p style="font-size: 14px; color: #5b6472;">Este enlace vencerá pronto y solo se puede utilizar una vez.</p>
                 <hr style="border: 0; border-top: 1px solid #dfe3e8; margin: 24px 0;" />
-                <p style="font-size: 12px; color: #5b6472; margin-bottom: 0;">Assertive Selection · Selección de talento Topgrading</p>
+                <p style="font-size: 12px; color: #5b6472; margin-bottom: 0;">Assertive Selection · Selección de talento</p>
               </div>
             </body>
             </html>
@@ -101,7 +101,7 @@ public class SmtpEmailService : IEmailService
                 </div>
                 <p style="font-size: 14px; color: #5b6472;">Al ingresar se le pedirá cambiar su contraseña por una propia.</p>
                 <hr style="border: 0; border-top: 1px solid #dfe3e8; margin: 24px 0;" />
-                <p style="font-size: 12px; color: #5b6472; margin-bottom: 0;">Assertive Selection · Selección de talento Topgrading</p>
+                <p style="font-size: 12px; color: #5b6472; margin-bottom: 0;">Assertive Selection · Selección de talento</p>
               </div>
             </body>
             </html>
@@ -132,7 +132,7 @@ public class SmtpEmailService : IEmailService
                 </div>
                 <p style="font-size: 14px; color: #5b6472;">Al ingresar deberá establecer una nueva contraseña personal.</p>
                 <hr style="border: 0; border-top: 1px solid #dfe3e8; margin: 24px 0;" />
-                <p style="font-size: 12px; color: #5b6472; margin-bottom: 0;">Assertive Selection · Selección de talento Topgrading</p>
+                <p style="font-size: 12px; color: #5b6472; margin-bottom: 0;">Assertive Selection · Selección de talento</p>
               </div>
             </body>
             </html>
