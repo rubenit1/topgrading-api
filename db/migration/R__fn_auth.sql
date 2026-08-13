@@ -7,6 +7,7 @@
 --   40102  refresh token unknown, expired, revoked or already rotated
 --   40302  operation aimed at an account whose role does not allow it
 --   40401  user not found
+--   42901  too many credential resends in rate-limit window (max 3 per 15 minutes)
 --
 -- Revocation reasons mirror Helpers/AuditAction.cs (RevokeReason).
 -- These functions offer no 'D' option: nothing here is logically deleted.
@@ -318,6 +319,12 @@ BEGIN
 
     IF v_role <> 'CANDIDATE' THEN
         RETURN QUERY SELECT 'Credentials can only be resent to candidates.'::varchar, 40302;
+        RETURN;
+    END IF;
+
+    IF (SELECT count(*) FROM credential_delivery
+         WHERE app_user_id = p_target_id AND sent_at > now() - interval '15 minutes') >= 3 THEN
+        RETURN QUERY SELECT 'Too many credential resends. Please wait a few minutes.'::varchar, 42901;
         RETURN;
     END IF;
 

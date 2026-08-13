@@ -42,6 +42,9 @@ public static class ErrorCode
     public const int VacancyClosed            = 42202; // the process is closed: no writes against it
     public const int TargetAccountDeactivated = 42203; // that person's account is no longer active
 
+    // 429 — rate limiting
+    public const int ResendRateLimited = 42901; // too many credential resends in window
+
     // 500
     public const int Internal = 50001;
 

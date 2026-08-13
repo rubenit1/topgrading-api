@@ -495,6 +495,46 @@ public sealed class CandidateTests : IntegrationTest
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Resending_credentials_more_than_three_times_in_fifteen_minutes_is_rate_limited()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var enrolled  = await EnrolAsync(staff, NewDpi(), "Ana", NewEmail(), vacancyId);
+
+        // Enrolment records the 1st delivery. 2 more are permitted in the 15-minute window.
+        var resend1 = await staff.PostAsync($"/api/candidate/{enrolled.CandidateId}/resend-credentials", content: null);
+        Assert.Equal(HttpStatusCode.OK, resend1.StatusCode);
+
+        var resend2 = await staff.PostAsync($"/api/candidate/{enrolled.CandidateId}/resend-credentials", content: null);
+        Assert.Equal(HttpStatusCode.OK, resend2.StatusCode);
+
+        // 4th delivery within 15 minutes is rate limited (429 / 42901)
+        var resend3 = await staff.PostAsync($"/api/candidate/{enrolled.CandidateId}/resend-credentials", content: null);
+        Assert.Equal((HttpStatusCode)429, resend3.StatusCode);
+
+        var problem = await resend3.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.ResendRateLimited, problem!.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Resending_credentials_to_a_candidate_with_only_closed_vacancies_is_rejected()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var enrolled  = await EnrolAsync(staff, NewDpi(), "Ana", NewEmail(), vacancyId);
+
+        // Close the only vacancy the candidate is enrolled in
+        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+
+        var response = await staff.PostAsync(
+            $"/api/candidate/{enrolled.CandidateId}/resend-credentials", content: null);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.VacancyClosed, problem!.ErrorCode);
+    }
+
     // ---------------------------------------------------------------- applications
 
     [Fact]

@@ -15,6 +15,7 @@
 --          or this candidate is already enrolled in this vacancy)
 --   42202  the vacancy is closed
 --   42203  that person's account is deactivated
+--   42901  too many credential resends in rate-limit window
 --
 -- 42202 y 42203 salían los dos como 42201, y el cliente no tenía cómo distinguirlos: la pantalla
 -- de la vacante terminó diciéndole a la reclutadora que reabriera una vacante que estaba abierta.
@@ -337,6 +338,16 @@ BEGIN
 
     IF v_user_id IS NULL THEN
         RETURN QUERY SELECT 'Candidate not found.'::varchar, 40401;
+        RETURN;
+    END IF;
+
+    -- If all processes the candidate belongs to are closed, resending credentials makes no sense.
+    IF NOT EXISTS (
+        SELECT 1 FROM application a
+        JOIN vacancy v ON v.id = a.vacancy_id
+        WHERE a.candidate_id = p_candidate_id AND a.active AND v.active AND v.open
+    ) THEN
+        RETURN QUERY SELECT 'That candidate has no open vacancies.'::varchar, 42202;
         RETURN;
     END IF;
 
