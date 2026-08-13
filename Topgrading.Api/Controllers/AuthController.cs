@@ -26,14 +26,22 @@ public sealed class AuthController : ApiControllerBase
     private readonly IConfiguration _config;
     private readonly ILogger<AuthController> _logger;
 
+    /// <summary>
+    /// For work that outlives the response. A scoped repository cannot be used after the request
+    /// ends: its connection is disposed with the request scope.
+    /// </summary>
+    private readonly IServiceScopeFactory _scopes;
+
     public AuthController(AuthRepo repo, JwtService jwt, PasswordService passwords,
-                          IConfiguration config, ILogger<AuthController> logger)
+                          IConfiguration config, ILogger<AuthController> logger,
+                          IServiceScopeFactory scopes)
     {
         _repo      = repo;
         _jwt       = jwt;
         _passwords = passwords;
         _config    = config;
         _logger    = logger;
+        _scopes    = scopes;
     }
 
     // ---------------------------------------------------------------- login
@@ -183,7 +191,28 @@ public sealed class AuthController : ApiControllerBase
         {
             // TODO(mail): deliver `token` by e-mail. Never log it and never return it.
             _logger.LogInformation("Password reset requested for user {UserId}", result.AppUserId);
-            await _repo.WriteAuditAsync(result.AppUserId, AuditAction.PasswordResetRequested, ip: ClientIp);
+
+            // Deliberately not awaited. Auditing only happens when the account exists, so awaiting
+            // it would make an existing address take one extra database round trip to answer —
+            // the body would be identical and the timing would not, which is the same oracle by
+            // another channel. OWASP asks for a consistent response time, not just a consistent
+            // message. Failures are swallowed on purpose: the caller must not learn anything from
+            // them, and the request itself is already recorded by the reset token row.
+            var userId = result.AppUserId;
+            var ip     = ClientIp;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var scope = _scopes.CreateScope();
+                    var repo = scope.ServiceProvider.GetRequiredService<AuthRepo>();
+                    await repo.WriteAuditAsync(userId, AuditAction.PasswordResetRequested, ip: ip);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Audit for password reset request failed");
+                }
+            });
         }
 
         // Identical answer either way: branching here would turn this into an account oracle.

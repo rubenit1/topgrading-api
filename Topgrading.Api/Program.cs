@@ -27,7 +27,19 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
     options.KnownNetworks.Clear();
 
-    foreach (var proxy in builder.Configuration.GetSection("Network:KnownProxies").Get<string[]>() ?? [])
+    // Un solo salto: el BFF reescribe la cabecera con la IP del cliente y descarta la que traía
+    // la petición, así que nunca hay una cadena legítima de más de un elemento. Con un límite
+    // mayor, quien llegue directo a la API podría anteponer entradas y elegir su partición.
+    options.ForwardLimit = 1;
+
+    // El frontend sale por cualquiera de las IPs de su plan de App Service, así que son unas
+    // treinta. Como lista de `appsettings` sería inmanejable de mantener en Azure, se acepta
+    // además una sola variable separada por comas (`Network__KnownProxiesCsv`).
+    var deLista = builder.Configuration.GetSection("Network:KnownProxies").Get<string[]>() ?? [];
+    var deCsv = (builder.Configuration["Network:KnownProxiesCsv"] ?? "").Split(
+        ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    foreach (var proxy in deLista.Concat(deCsv))
     {
         if (System.Net.IPAddress.TryParse(proxy, out var address)) options.KnownProxies.Add(address);
     }
