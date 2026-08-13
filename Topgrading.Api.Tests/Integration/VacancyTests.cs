@@ -767,7 +767,7 @@ public sealed class VacancyTests : IntegrationTest
 
         // Misma persona, vacante abierta, pero con la cuenta dada de baja.
         var (_, openVacancy) = await SeedVacancyAsync(staff);
-        var nationalId = $"20031412213{Random.Shared.Next(10, 99)}";
+        var nationalId = NewValidDpi();
         var email      = $"dos-{Guid.NewGuid():N}@example.com";
 
         await staff.PostAsJsonAsync("/api/candidate/enrol", new

@@ -654,7 +654,7 @@ public sealed class EvaluationTests : IntegrationTest
 
         var enrolled = await staff.PostAsJsonAsync("/api/candidate/enrol", new
         {
-            nationalId = string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString())),
+            nationalId = NewValidDpi(),
             fullName = "Ana López", email = $"cand-{Guid.NewGuid():N}@example.com", vacancyId
         });
         Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
