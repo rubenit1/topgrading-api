@@ -156,8 +156,10 @@ builder.Services.AddHsts(options =>
 });
 
 // ---------------------------------------------------------------- application services
+builder.Services.Configure<SmtpOptions>(builder.Configuration.GetSection("Smtp"));
 builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<JwtService>();
+builder.Services.AddSingleton<IEmailService, SmtpEmailService>();
 builder.Services.AddScoped<AuthRepo>();
 builder.Services.AddScoped<AppUserRepo>();
 builder.Services.AddScoped<CatalogRepo>();

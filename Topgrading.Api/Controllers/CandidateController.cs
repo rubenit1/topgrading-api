@@ -22,15 +22,18 @@ public sealed class CandidateController : ApiControllerBase
     private readonly PasswordService _passwords;
     private readonly IConfiguration _config;
     private readonly ILogger<CandidateController> _logger;
+    private readonly IEmailService _email;
 
     public CandidateController(CandidateRepo repo, AuthRepo auth, PasswordService passwords,
-                               IConfiguration config, ILogger<CandidateController> logger)
+                               IConfiguration config, ILogger<CandidateController> logger,
+                               IEmailService email)
     {
         _repo      = repo;
         _auth      = auth;
         _passwords = passwords;
         _config    = config;
         _logger    = logger;
+        _email     = email;
     }
 
     /// <summary>Search by DPI, e-mail or name — the three things a recruiter has at hand.</summary>
@@ -94,8 +97,15 @@ public sealed class CandidateController : ApiControllerBase
 
         if (row.CredentialsNeeded)
         {
-            // TODO(mail): deliver credential.Plain with the welcome script. Never returned, never logged.
             _logger.LogInformation("Candidate account {CandidateId} created", row.CandidateId);
+            try
+            {
+                await _email.SendCandidateCredentialsAsync(dto.Email, dto.FullName, credential.Plain, "el proceso de selección");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send initial candidate credentials email to {Email}", dto.Email);
+            }
         }
 
         await _auth.WriteAuditAsync(

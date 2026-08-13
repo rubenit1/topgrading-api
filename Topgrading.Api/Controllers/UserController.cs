@@ -25,15 +25,18 @@ public sealed class UserController : ApiControllerBase
     private readonly PasswordService _passwords;
     private readonly IConfiguration _config;
     private readonly ILogger<UserController> _logger;
+    private readonly IEmailService _email;
 
     public UserController(AppUserRepo users, AuthRepo auth, PasswordService passwords,
-                          IConfiguration config, ILogger<UserController> logger)
+                          IConfiguration config, ILogger<UserController> logger,
+                          IEmailService email)
     {
         _users     = users;
         _auth      = auth;
         _passwords = passwords;
         _config    = config;
         _logger    = logger;
+        _email     = email;
     }
 
     [HttpGet, Authorize(Policy = AuthPolicy.AdminOnly)]
@@ -67,8 +70,16 @@ public sealed class UserController : ApiControllerBase
 
         if (!Succeeded(result)) return Problem(result);
 
-        // TODO(mail): deliver credential.Plain by e-mail. It is never returned in the response.
         _logger.LogInformation("Staff account {UserId} created by {ActorId}", id, CurrentUserId);
+        try
+        {
+            await _email.SendStaffCredentialsAsync(dto.Email, dto.FullName, credential.Plain, dto.RoleCode);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send staff credential email to {Email}", dto.Email);
+        }
+
         await _auth.WriteAuditAsync(CurrentUserId, AuditAction.UserCreated, AuditEntity.AppUser, id, ClientIp);
 
         return CreatedAtAction(nameof(Get), new { id }, new { id, message = result.Message });

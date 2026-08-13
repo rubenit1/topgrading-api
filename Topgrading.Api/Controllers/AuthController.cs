@@ -25,6 +25,7 @@ public sealed class AuthController : ApiControllerBase
     private readonly PasswordService _passwords;
     private readonly IConfiguration _config;
     private readonly ILogger<AuthController> _logger;
+    private readonly IEmailService _email;
 
     /// <summary>
     /// For work that outlives the response. A scoped repository cannot be used after the request
@@ -34,7 +35,7 @@ public sealed class AuthController : ApiControllerBase
 
     public AuthController(AuthRepo repo, JwtService jwt, PasswordService passwords,
                           IConfiguration config, ILogger<AuthController> logger,
-                          IServiceScopeFactory scopes)
+                          IServiceScopeFactory scopes, IEmailService email)
     {
         _repo      = repo;
         _jwt       = jwt;
@@ -42,6 +43,7 @@ public sealed class AuthController : ApiControllerBase
         _config    = config;
         _logger    = logger;
         _scopes    = scopes;
+        _email     = email;
     }
 
     // ---------------------------------------------------------------- login
@@ -189,28 +191,27 @@ public sealed class AuthController : ApiControllerBase
 
         if (result.AppUserId is not null)
         {
-            // TODO(mail): deliver `token` by e-mail. Never log it and never return it.
             _logger.LogInformation("Password reset requested for user {UserId}", result.AppUserId);
 
-            // Deliberately not awaited. Auditing only happens when the account exists, so awaiting
-            // it would make an existing address take one extra database round trip to answer —
-            // the body would be identical and the timing would not, which is the same oracle by
-            // another channel. OWASP asks for a consistent response time, not just a consistent
-            // message. Failures are swallowed on purpose: the caller must not learn anything from
-            // them, and the request itself is already recorded by the reset token row.
-            var userId = result.AppUserId;
-            var ip     = ClientIp;
+            var userId     = result.AppUserId;
+            var ip         = ClientIp;
+            var targetEmail = dto.Email;
+            var rawToken   = token;
+
             _ = Task.Run(async () =>
             {
                 try
                 {
                     using var scope = _scopes.CreateScope();
                     var repo = scope.ServiceProvider.GetRequiredService<AuthRepo>();
+                    var email = scope.ServiceProvider.GetRequiredService<IEmailService>();
+
                     await repo.WriteAuditAsync(userId, AuditAction.PasswordResetRequested, ip: ip);
+                    await email.SendPasswordResetAsync(targetEmail, rawToken);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Audit for password reset request failed");
+                    _logger.LogWarning(ex, "Audit or email delivery for password reset request failed");
                 }
             });
         }
