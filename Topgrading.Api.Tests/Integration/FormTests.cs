@@ -521,8 +521,7 @@ public sealed class FormTests : IntegrationTest
         "ACME", "Analista", new DateOnly(2020, 1, 1), new DateOnly(2022, 1, 1),
         5000m, "A", "5", "Jefe Anterior", "Gerente de Área", "5555-5555", null);
 
-    private static string NewDpi() =>
-        string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString()));
+    private static string NewDpi() => NewValidDpi();
 
     private static Task<HttpResponseMessage> SendAsync(HttpClient client, string method, string url)
     {

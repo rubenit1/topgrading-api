@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.DTOs.Candidate;
 
@@ -24,7 +25,7 @@ public sealed record CandidateDto
 public sealed record EnrolCandidateDto
 {
     /// <summary>DPI — 13 digits in Guatemala. It is what makes a returning candidate the same person.</summary>
-    [Required, RegularExpression(@"^\d{13}$", ErrorMessage = "The DPI must be 13 digits.")]
+    [Required, NationalId]
     public string NationalId { get; init; } = string.Empty;
 
     [Required, MaxLength(200)]

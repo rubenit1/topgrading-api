@@ -364,6 +364,10 @@ public sealed class CandidateTests : IntegrationTest
     [InlineData("123")]                 // too short
     [InlineData("12345678901234")]      // too long
     [InlineData("12345678901a1")]       // not digits
+    [InlineData("1609010070101")]       // wrong check digit (expected 6, got 7)
+    [InlineData("1609010060001")]       // department 00 out of range
+    [InlineData("1609010062301")]       // department 23 out of range
+    [InlineData("1609010061806")]       // municipality 06 in department 18 (only has 5)
     public async Task An_invalid_dpi_is_rejected(string nationalId)
     {
         var staff     = await StaffClientAsync();
@@ -375,6 +379,21 @@ public sealed class CandidateTests : IntegrationTest
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_valid_dpi_is_accepted_on_enrolment()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+
+        // DPI 1609010060101: 1*2 + 6*3 + 0*4 + 9*5 + 0*6 + 1*7 + 0*8 + 0*9 = 72; 72 % 11 = 6; dept 01, muni 01
+        var response = await staff.PostAsJsonAsync("/api/candidate/enrol", new
+        {
+            nationalId = "1609010060101", fullName = "Ana López", email = NewEmail(), vacancyId
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Fact]
@@ -678,8 +697,7 @@ public sealed class CandidateTests : IntegrationTest
 
     // ---------------------------------------------------------------- helpers
 
-    private static string NewDpi() =>
-        string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString()));
+    private static string NewDpi() => NewValidDpi();
 
     private static string NewEmail() => $"cand-{Guid.NewGuid():N}@example.com";
 

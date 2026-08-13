@@ -84,13 +84,32 @@ public abstract class IntegrationTest
         return (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
     }
 
+    private static int _dpiSeq = 10000000;
+
+    public static string NewValidDpi()
+    {
+        while (true)
+        {
+            var seq = System.Threading.Interlocked.Increment(ref _dpiSeq);
+            var correlativo = $"{seq:D8}";
+            var sum = 0;
+            for (var i = 0; i < 8; i++)
+            {
+                sum += (correlativo[i] - '0') * (i + 2);
+            }
+            var checkDigit = sum % 11;
+            if (checkDigit == 10) continue;
+            return $"{correlativo}{checkDigit}0101";
+        }
+    }
+
     /// <summary>Enrols a new candidate into an existing vacancy and returns their application.</summary>
     protected async Task<int> EnrolCandidateAsync(
         HttpClient staff, int vacancyId, string fullName = "Ana López")
     {
         var enrolled = await staff.PostAsJsonAsync("/api/candidate/enrol", new
         {
-            nationalId = string.Concat(Enumerable.Range(0, 13).Select(_ => Random.Shared.Next(10).ToString())),
+            nationalId = NewValidDpi(),
             fullName,
             email = $"cand-{Guid.NewGuid():N}@example.com",
             vacancyId
