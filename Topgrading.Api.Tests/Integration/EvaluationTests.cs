@@ -566,6 +566,43 @@ public sealed class EvaluationTests : IntegrationTest
         return client.SendAsync(request);
     }
 
+    // ---------------------------------------------------------------- a closed process
+
+    /// <summary>
+    /// La interfaz declara que un proceso cerrado queda sólo para consultar y hasta acá eso era
+    /// una promesa del JSX: una petición directa escribía la evaluación igual. Va en
+    /// `fn_evaluation_editable`, que es por donde pasan todas las escrituras.
+    /// </summary>
+    [Fact]
+    public async Task Nothing_is_written_against_a_closed_vacancy()
+    {
+        var (staff, applicationId, vacancyId) = await SeedAsync();
+        var competencyId = await AnyCompetencyAsync(applicationId);
+
+        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+
+        var scores = await staff.PutAsJsonAsync($"{Url(applicationId)}/scores",
+            new { scores = new[] { new { competencyId, score = 4 } } });
+        var exam = await staff.PutAsJsonAsync($"{Url(applicationId)}/exam", new { examScore = 80 });
+
+        var problem = await scores.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.VacancyClosed, problem!.ErrorCode);
+        Assert.Equal(ErrorCode.VacancyClosed,
+            (await exam.Content.ReadFromJsonAsync<ProblemBody>())!.ErrorCode);
+
+        // Contra la tabla, no contra la función que se está probando.
+        var stored = await QuerySingleAsync<long>(
+            "SELECT count(*) FROM application_competency_score WHERE application_id = @applicationId",
+            new { applicationId });
+        Assert.Equal(0, stored);
+
+        // Y al reabrir vuelve a escribirse: la guarda es sobre el estado, no un bloqueo permanente.
+        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = true });
+        var reopened = await staff.PutAsJsonAsync($"{Url(applicationId)}/scores",
+            new { scores = new[] { new { competencyId, score = 4 } } });
+        Assert.True(reopened.IsSuccessStatusCode);
+    }
+
     private async Task<(HttpClient Staff, int ApplicationId, int VacancyId)> SeedAsync(
         bool submitted = true, bool withQuestions = false, bool withCultureQuestions = false)
     {

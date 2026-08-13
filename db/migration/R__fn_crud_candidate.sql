@@ -13,7 +13,11 @@
 --   40401  not found
 --   40901  duplicate (national id or e-mail already belongs to someone else,
 --          or this candidate is already enrolled in this vacancy)
---   42201  business rule (vacancy closed)
+--   42202  the vacancy is closed
+--   42203  that person's account is deactivated
+--
+-- 42202 y 42203 salían los dos como 42201, y el cliente no tenía cómo distinguirlos: la pantalla
+-- de la vacante terminó diciéndole a la reclutadora que reabriera una vacante que estaba abierta.
 
 CREATE OR REPLACE FUNCTION fn_crud_candidate(
     p_option    char(1),
@@ -144,7 +148,7 @@ BEGIN
 
     -- Enrolling into a closed process would create work nobody is going to look at.
     IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_vacancy_id AND v.open) THEN
-        RETURN QUERY SELECT 'That vacancy is closed.'::varchar, 42201,
+        RETURN QUERY SELECT 'That vacancy is closed.'::varchar, 42202,
             NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
         RETURN;
     END IF;
@@ -165,7 +169,7 @@ BEGIN
         -- which is public information — and then take it over through "forgot my password".
         -- Changing contact details is its own operation, audited and session-revoking.
         IF NOT EXISTS (SELECT 1 FROM app_user u WHERE u.id = v_user_id AND u.active) THEN
-            RETURN QUERY SELECT 'That candidate''s account is deactivated.'::varchar, 42201,
+            RETURN QUERY SELECT 'That candidate''s account is deactivated.'::varchar, 42203,
                 v_candidate.id, NULL::integer, v_user_id, false;
             RETURN;
         END IF;

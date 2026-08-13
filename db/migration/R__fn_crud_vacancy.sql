@@ -7,7 +7,9 @@
 --   40001  invalid payload (missing field, unknown client/template/recruiter)
 --   40401  not found, or a competency in the list is unknown or inactive
 --   42201  business rule (empty competency set, editing a vacancy with submitted applications,
---          closing rules)
+--          closing rules, a competency that already carries a score, culture questions already
+--          answered)
+--   42202  the vacancy is closed; what it evaluates no longer changes
 --
 -- Creating a vacancy copies the template's competencies. From then on the two are independent:
 -- editing a template must never rewrite an evaluation already under way.
@@ -312,6 +314,14 @@ BEGIN
         RETURN;
     END IF;
 
+    -- Changing what a closed process evaluates would move the goalposts after the Snapshot was
+    -- delivered to the client. Adding competencies used to pass without objection: only the
+    -- already-scored ones were protected, and only from removal.
+    IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_vacancy_id AND v.open) THEN
+        RETURN QUERY SELECT 'That vacancy is closed.'::varchar, 42202, NULL::bigint;
+        RETURN;
+    END IF;
+
     IF COALESCE(array_length(p_competency_ids, 1), 0) = 0 THEN
         RETURN QUERY SELECT 'A vacancy must evaluate at least one competency.'::varchar,
                             42201, NULL::bigint;
@@ -399,6 +409,11 @@ BEGIN
 
     IF NOT FOUND THEN
         RETURN QUERY SELECT 'Vacancy not found.'::varchar, 40401, NULL::bigint;
+        RETURN;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_vacancy_id AND v.open) THEN
+        RETURN QUERY SELECT 'That vacancy is closed.'::varchar, 42202, NULL::bigint;
         RETURN;
     END IF;
 

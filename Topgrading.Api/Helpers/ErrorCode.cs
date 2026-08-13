@@ -36,6 +36,12 @@ public static class ErrorCode
     // 422 — well-formed but violates a business rule
     public const int BusinessRule = 42201; // 4th culture question, score out of 1..5, etc.
 
+    // Split out of BusinessRule: while both cases shared 42201 no client could tell them apart,
+    // and the vacancy screen ended up telling a recruiter to reopen a vacancy that was open
+    // because the real cause was a deactivated account.
+    public const int VacancyClosed            = 42202; // the process is closed: no writes against it
+    public const int TargetAccountDeactivated = 42203; // that person's account is no longer active
+
     // 500
     public const int Internal = 50001;
 

@@ -678,6 +678,105 @@ public sealed class VacancyTests : IntegrationTest
 
 
 
+    // ---------------------------------------------------------------- a closed process is closed
+
+    /// <summary>
+    /// Cerrar era una promesa de la interfaz, no una guarda: esconder el botón dejaba pasar la
+    /// petición directa. Estos tres cubren las escrituras que sí se pueden atar a la vacante.
+    /// </summary>
+    [Fact]
+    public async Task A_closed_vacancy_does_not_change_what_it_evaluates()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+
+        var before = await staff.GetFromJsonAsync<VacancyCompetencyBody[]>(
+            $"/api/vacancy/{vacancyId}/competencies");
+
+        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+
+        // Agregar era lo que pasaba sin objeción: sólo las ya calificadas estaban protegidas, y
+        // sólo contra el retiro.
+        var ids = before!.Select(c => c.CompetencyId).ToList();
+        ids.Add(await QuerySingleAsync<short>(
+            "SELECT id FROM competency WHERE active AND id <> ALL(@ids) ORDER BY number LIMIT 1",
+            new { ids = ids.ToArray() }));
+
+        var response = await staff.PutAsJsonAsync(
+            $"/api/vacancy/{vacancyId}/competencies", new { competencyIds = ids });
+
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.VacancyClosed, problem!.ErrorCode);
+
+        // La aserción que importa es sobre el estado, no sobre el código: leer con la misma
+        // función que se prueba no distinguiría un rechazo de una escritura a medias.
+        var stored = await QuerySingleAsync<long>(
+            "SELECT count(*) FROM vacancy_competency WHERE vacancy_id = @vacancyId",
+            new { vacancyId });
+        Assert.Equal(before.Length, stored);
+    }
+
+    [Fact]
+    public async Task A_closed_vacancy_does_not_change_its_culture_questions()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+
+        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
+            new { questions = new[] { "¿Qué ambiente te hace rendir?" } });
+        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+
+        var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
+            new { questions = new[] { "Otra cosa", "Y otra" } });
+
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.VacancyClosed, problem!.ErrorCode);
+
+        var stored = await QueryAsync<string>(
+            "SELECT question_text FROM vacancy_culture_question WHERE vacancy_id = @vacancyId AND active",
+            new { vacancyId });
+        Assert.Equal(["¿Qué ambiente te hace rendir?"], stored);
+    }
+
+    [Fact]
+    public async Task Enrolling_into_a_closed_vacancy_is_told_apart_from_a_deactivated_account()
+    {
+        // Los dos casos compartían 42201 y ningún cliente podía distinguirlos: la pantalla
+        // terminó diciéndole a la reclutadora que reabriera una vacante que estaba abierta.
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, closedVacancy) = await SeedVacancyAsync(staff);
+        await staff.PutAsJsonAsync($"/api/vacancy/{closedVacancy}/open", new { open = false });
+
+        var intoClosed = await staff.PostAsJsonAsync("/api/candidate/enrol", new
+        {
+            nationalId = "1609010060101", fullName = "Persona Uno",
+            email = $"uno-{Guid.NewGuid():N}@example.com", vacancyId = closedVacancy
+        });
+        var closedProblem = await intoClosed.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.VacancyClosed, closedProblem!.ErrorCode);
+
+        // Misma persona, vacante abierta, pero con la cuenta dada de baja.
+        var (_, openVacancy) = await SeedVacancyAsync(staff);
+        var nationalId = $"20031412213{Random.Shared.Next(10, 99)}";
+        var email      = $"dos-{Guid.NewGuid():N}@example.com";
+
+        await staff.PostAsJsonAsync("/api/candidate/enrol", new
+        {
+            nationalId, fullName = "Persona Dos", email, vacancyId = openVacancy
+        });
+        await ExecuteAsync(
+            "UPDATE app_user SET active = false WHERE email = @email", new { email });
+
+        var (_, anotherVacancy) = await SeedVacancyAsync(staff);
+        var intoOpen = await staff.PostAsJsonAsync("/api/candidate/enrol", new
+        {
+            nationalId, fullName = "Persona Dos", email, vacancyId = anotherVacancy
+        });
+
+        var deactivatedProblem = await intoOpen.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.TargetAccountDeactivated, deactivatedProblem!.ErrorCode);
+    }
+
     private async Task<T[]> QueryAsync<T>(string sql, object? args = null)
     {
         using var connection = _fixture.OpenConnection();

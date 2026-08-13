@@ -10,6 +10,7 @@
 --   40903  the candidate has not submitted yet — there is nothing to evaluate
 --   40904  the decision is closed; the evaluation is read-only
 --   42201  business rule (score out of range, decision without a reason)
+--   42202  the vacancy is closed; nothing is written against a closed process
 
 -- ---------------------------------------------------------------- guard
 -- Evaluation runs on a submitted form and stops once a decision is taken.
@@ -54,6 +55,15 @@ BEGIN
 
     IF v_status IN ('ACCEPTED', 'REJECTED') THEN
         RETURN QUERY SELECT NULL::integer, 40904;
+        RETURN;
+    END IF;
+
+    -- A closed process takes no more work. Hiding the button was never the guard: the UI tells
+    -- the recruiter a closed process is read-only, and until this check existed a direct request
+    -- happily wrote an evaluation against it. Read in its own statement, after the lock and
+    -- without joining it into the locking SELECT, for the reason spelled out above.
+    IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = v_vacancy AND v.open) THEN
+        RETURN QUERY SELECT NULL::integer, 42202;
         RETURN;
     END IF;
 
