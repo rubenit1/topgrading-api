@@ -11,7 +11,10 @@
 -- ---------------------------------------------------------------- indicators
 -- Counted, never stored (3FN). Everything is derived at read time, so a number on screen can
 -- never disagree with the rows behind it.
-CREATE OR REPLACE FUNCTION fn_dashboard_indicators()
+DROP FUNCTION IF EXISTS fn_dashboard_indicators();
+DROP FUNCTION IF EXISTS fn_dashboard_indicators(integer);
+
+CREATE OR REPLACE FUNCTION fn_dashboard_indicators(p_recruiter_id integer DEFAULT NULL)
 RETURNS TABLE (
     open_vacancies       bigint,
     active_applications  bigint,
@@ -23,35 +26,43 @@ RETURNS TABLE (
 LANGUAGE sql
 AS $$
     SELECT
-        (SELECT count(*) FROM vacancy v WHERE v.active AND v.open),
+        (SELECT count(*) FROM vacancy v WHERE v.active AND v.open AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)),
 
         -- "Active" is the workflow sense: still moving. A closed process still exists.
         (SELECT count(*) FROM application a
+           JOIN vacancy v ON v.id = a.vacancy_id
            JOIN application_status s ON s.id = a.status_id
-          WHERE a.active AND s.code NOT IN ('ACCEPTED', 'REJECTED')),
+          WHERE a.active AND s.code NOT IN ('ACCEPTED', 'REJECTED') AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)),
 
         -- Waiting on the candidate.
         (SELECT count(*) FROM application a
+           JOIN vacancy v ON v.id = a.vacancy_id
            JOIN application_status s ON s.id = a.status_id
-          WHERE a.active AND s.code IN ('INVITED', 'FILLING')),
+          WHERE a.active AND s.code IN ('INVITED', 'FILLING') AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)),
 
         -- Waiting on us: the form is in and nobody has closed the evaluation.
         (SELECT count(*) FROM application a
+           JOIN vacancy v ON v.id = a.vacancy_id
            JOIN application_status s ON s.id = a.status_id
-          WHERE a.active AND s.code IN ('COMPLETED', 'INTERVIEWING')),
+          WHERE a.active AND s.code IN ('COMPLETED', 'INTERVIEWING') AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)),
 
         (SELECT count(DISTINCT f.application_id) FROM application_flag f
            JOIN application a ON a.id = f.application_id
-          WHERE a.active),
+           JOIN vacancy v ON v.id = a.vacancy_id
+          WHERE a.active AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)),
 
         (SELECT count(*) FROM application_evaluation e
            JOIN application a ON a.id = e.application_id
-          WHERE a.active AND e.decided_at >= now() - interval '30 days');
+           JOIN vacancy v ON v.id = a.vacancy_id
+          WHERE a.active AND e.decided_at >= now() - interval '30 days' AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id));
 $$;
 
 -- One row per state, including the states nobody is in: a pipeline that hides its empty stages
 -- reads as if they did not exist.
-CREATE OR REPLACE FUNCTION fn_dashboard_pipeline()
+DROP FUNCTION IF EXISTS fn_dashboard_pipeline();
+DROP FUNCTION IF EXISTS fn_dashboard_pipeline(integer);
+
+CREATE OR REPLACE FUNCTION fn_dashboard_pipeline(p_recruiter_id integer DEFAULT NULL)
 RETURNS TABLE (
     status_code       varchar,
     status_name       varchar,
@@ -61,9 +72,10 @@ RETURNS TABLE (
 LANGUAGE sql
 AS $$
     SELECT s.code, s.name, s.sort_order,
-           count(a.id) FILTER (WHERE a.active)
+           count(a.id) FILTER (WHERE a.active AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id))
       FROM application_status s
       LEFT JOIN application a ON a.status_id = s.id
+      LEFT JOIN vacancy v ON v.id = a.vacancy_id
      WHERE s.active
      GROUP BY s.code, s.name, s.sort_order
      ORDER BY s.sort_order;
@@ -73,7 +85,14 @@ $$;
 -- Submitted forms carrying at least one inconsistency, newest first: gaps and overlaps are the
 -- signal the method is built on, and they are worth a screen of their own rather than a column
 -- the recruiter has to notice.
-CREATE OR REPLACE FUNCTION fn_dashboard_flagged_list(p_page integer, p_page_size integer)
+DROP FUNCTION IF EXISTS fn_dashboard_flagged_list(integer, integer);
+DROP FUNCTION IF EXISTS fn_dashboard_flagged_list(integer, integer, integer);
+
+CREATE OR REPLACE FUNCTION fn_dashboard_flagged_list(
+    p_page         integer,
+    p_page_size    integer,
+    p_recruiter_id integer DEFAULT NULL
+)
 RETURNS TABLE (
     application_id integer,
     candidate_name varchar,
@@ -102,6 +121,7 @@ AS $$
           JOIN client cl ON cl.id = v.client_id
           JOIN application_status st ON st.id = a.status_id
          WHERE a.active
+           AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)
          GROUP BY a.id, u.full_name, v.position_name, cl.name, st.code, st.name, a.submitted_at
     )
     SELECT f.id, f.full_name, f.position_name, f.client_name, f.status_code, f.status_name,

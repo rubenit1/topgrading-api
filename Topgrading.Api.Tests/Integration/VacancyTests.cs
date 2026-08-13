@@ -111,7 +111,7 @@ public sealed class VacancyTests : IntegrationTest
     [Fact]
     public async Task Creating_a_vacancy_copies_the_template_competencies()
     {
-        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var staff = await StaffClientAsync();
         var (_, vacancyId) = await SeedVacancyAsync(staff);
 
         var competencies = await staff.GetFromJsonAsync<VacancyCompetencyBody[]>(

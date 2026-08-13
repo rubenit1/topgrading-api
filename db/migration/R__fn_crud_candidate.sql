@@ -312,6 +312,9 @@ $$;
 
 -- ---------------------------------------------------------------- applications
 -- Error codes: 40001 invalid option, 40401 not found, 42201 invalid status transition
+DROP FUNCTION IF EXISTS fn_crud_application(char, integer, integer, integer, varchar, integer, integer, integer);
+DROP FUNCTION IF EXISTS fn_crud_application(char, integer, integer, integer, varchar, integer, integer, integer, integer, boolean);
+
 CREATE OR REPLACE FUNCTION fn_crud_application(
     p_option       char(1),
     p_id           integer DEFAULT NULL,
@@ -320,7 +323,9 @@ CREATE OR REPLACE FUNCTION fn_crud_application(
     p_status_code  varchar DEFAULT NULL,
     p_page         integer DEFAULT 1,
     p_page_size    integer DEFAULT 20,
-    p_actor_id     integer DEFAULT NULL
+    p_actor_id     integer DEFAULT NULL,
+    p_recruiter_id integer DEFAULT NULL,
+    p_submitted    boolean DEFAULT NULL
 )
 RETURNS TABLE (
     message         varchar,
@@ -337,7 +342,8 @@ RETURNS TABLE (
     submitted_at    timestamptz,
     flag_count      bigint,
     created_at      timestamptz,
-    total_count     bigint
+    total_count     bigint,
+    vacancy_open    boolean
 )
 LANGUAGE plpgsql
 AS $$
@@ -355,7 +361,8 @@ BEGIN
                    a.vacancy_id, v.position_name, cl.name, s.code, s.name, a.submitted_at,
                    (SELECT count(*) FROM application_flag f WHERE f.application_id = a.id),
                    a.created_at,
-                   count(*) OVER ()
+                   count(*) OVER (),
+                   v.open
             FROM application a
             JOIN candidate c ON c.id = a.candidate_id
             JOIN app_user u ON u.id = c.app_user_id
@@ -366,7 +373,9 @@ BEGIN
               AND (p_vacancy_id IS NULL OR a.vacancy_id = p_vacancy_id)
               AND (p_candidate_id IS NULL OR a.candidate_id = p_candidate_id)
               AND (p_status_code IS NULL OR s.code = p_status_code)
-            ORDER BY a.created_at DESC
+              AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)
+              AND (p_submitted IS NULL OR (p_submitted = true AND a.submitted_at IS NOT NULL) OR (p_submitted = false AND a.submitted_at IS NULL))
+            ORDER BY a.submitted_at ASC NULLS LAST, a.created_at ASC
             OFFSET v_offset
             LIMIT LEAST(GREATEST(COALESCE(p_page_size, 20), 1), 100);
 
@@ -375,7 +384,7 @@ BEGIN
             SELECT NULL::varchar, NULL::integer, a.id, a.candidate_id, u.full_name, c.national_id,
                    a.vacancy_id, v.position_name, cl.name, s.code, s.name, a.submitted_at,
                    (SELECT count(*) FROM application_flag f WHERE f.application_id = a.id),
-                   a.created_at, NULL::bigint
+                   a.created_at, NULL::bigint, v.open
             FROM application a
             JOIN candidate c ON c.id = a.candidate_id
             JOIN app_user u ON u.id = c.app_user_id
@@ -397,7 +406,7 @@ BEGIN
             RETURN QUERY SELECT 'Application not found.'::varchar, 40401, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::integer, NULL::varchar,
                 NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz, NULL::bigint,
-                NULL::timestamptz, NULL::bigint;
+                NULL::timestamptz, NULL::bigint, NULL::boolean;
             RETURN;
         END IF;
 
@@ -408,7 +417,7 @@ BEGIN
             RETURN QUERY SELECT 'Unknown status.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::integer, NULL::varchar,
                 NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz, NULL::bigint,
-                NULL::timestamptz, NULL::bigint;
+                NULL::timestamptz, NULL::bigint, NULL::boolean;
             RETURN;
         END IF;
 
@@ -420,7 +429,7 @@ BEGIN
             RETURN QUERY SELECT 'That status is set by the candidate''s own progress.'::varchar,
                 42201, NULL::integer, NULL::integer, NULL::varchar, NULL::varchar, NULL::integer,
                 NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz,
-                NULL::bigint, NULL::timestamptz, NULL::bigint;
+                NULL::bigint, NULL::timestamptz, NULL::bigint, NULL::boolean;
             RETURN;
         END IF;
 
@@ -432,7 +441,7 @@ BEGIN
                 ('This application is already ' || lower(v_current) || '; that decision is final.')::varchar,
                 42201, NULL::integer, NULL::integer, NULL::varchar, NULL::varchar, NULL::integer,
                 NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz,
-                NULL::bigint, NULL::timestamptz, NULL::bigint;
+                NULL::bigint, NULL::timestamptz, NULL::bigint, NULL::boolean;
             RETURN;
         END IF;
 
@@ -442,7 +451,7 @@ BEGIN
             RETURN QUERY SELECT 'The candidate has not submitted the form yet.'::varchar, 42201,
                 NULL::integer, NULL::integer, NULL::varchar, NULL::varchar, NULL::integer,
                 NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz,
-                NULL::bigint, NULL::timestamptz, NULL::bigint;
+                NULL::bigint, NULL::timestamptz, NULL::bigint, NULL::boolean;
             RETURN;
         END IF;
 
@@ -453,13 +462,13 @@ BEGIN
         RETURN QUERY SELECT 'Status updated.'::varchar, NULL::integer, p_id,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::integer, NULL::varchar,
             NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz, NULL::bigint,
-            NULL::timestamptz, NULL::bigint;
+            NULL::timestamptz, NULL::bigint, NULL::boolean;
 
     ELSE
         RETURN QUERY SELECT 'Invalid option.'::varchar, 40001, NULL::integer,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::integer, NULL::varchar,
             NULL::varchar, NULL::varchar, NULL::varchar, NULL::timestamptz, NULL::bigint,
-            NULL::timestamptz, NULL::bigint;
+            NULL::timestamptz, NULL::bigint, NULL::boolean;
     END IF;
 END;
 $$;

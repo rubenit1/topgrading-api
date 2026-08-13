@@ -28,9 +28,10 @@ public sealed class ApplicationController : ApiControllerBase
     [HttpGet]
     public async Task<ActionResult<IEnumerable<ApplicationDto>>> List(
         [FromQuery] int? candidateId, [FromQuery] int? vacancyId, [FromQuery] string? statusCode,
+        [FromQuery] int? recruiterId, [FromQuery] bool? submitted,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
-        => Ok(await _repo.ListApplicationsAsync(candidateId, vacancyId, statusCode, page, pageSize));
+        => Ok(await _repo.ListApplicationsAsync(candidateId, vacancyId, statusCode, recruiterId, submitted, page, pageSize));
 
     [HttpGet("{id:int}")]
     public async Task<ActionResult<ApplicationDto>> Get(int id)

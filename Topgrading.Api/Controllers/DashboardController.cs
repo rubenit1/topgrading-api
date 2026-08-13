@@ -28,16 +28,17 @@ public sealed class DashboardController : ApiControllerBase
     public DashboardController(DashboardRepo repo) => _repo = repo;
 
     [HttpGet]
-    public async Task<ActionResult<DashboardIndicatorsDto>> Indicators()
-        => Ok(await _repo.IndicatorsAsync());
+    public async Task<ActionResult<DashboardIndicatorsDto>> Indicators([FromQuery] int? recruiterId)
+        => Ok(await _repo.IndicatorsAsync(recruiterId));
 
     [HttpGet("pipeline")]
-    public async Task<ActionResult<IEnumerable<PipelineStageDto>>> Pipeline()
-        => Ok(await _repo.PipelineAsync());
+    public async Task<ActionResult<IEnumerable<PipelineStageDto>>> Pipeline([FromQuery] int? recruiterId)
+        => Ok(await _repo.PipelineAsync(recruiterId));
 
     [HttpGet("flagged")]
     public async Task<ActionResult<IEnumerable<FlaggedApplicationDto>>> Flagged(
         [FromQuery, Range(1, MaxPage)] int page = 1,
-        [FromQuery, Range(1, 100)] int pageSize = 20)
-        => Ok(await _repo.FlaggedAsync(page, pageSize));
+        [FromQuery, Range(1, 100)] int pageSize = 20,
+        [FromQuery] int? recruiterId = null)
+        => Ok(await _repo.FlaggedAsync(page, pageSize, recruiterId));
 }

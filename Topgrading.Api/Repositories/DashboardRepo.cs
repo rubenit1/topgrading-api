@@ -16,25 +16,25 @@ public sealed class DashboardRepo
 
     private NpgsqlConnection Open() => new(_cs);
 
-    public async Task<DashboardIndicatorsDto> IndicatorsAsync()
+    public async Task<DashboardIndicatorsDto> IndicatorsAsync(int? recruiterId = null)
     {
         using var conn = Open();
         return await conn.QuerySingleAsync<DashboardIndicatorsDto>(
-            "SELECT * FROM fn_dashboard_indicators()");
+            "SELECT * FROM fn_dashboard_indicators(@recruiterId)", new { recruiterId });
     }
 
-    public async Task<IReadOnlyList<PipelineStageDto>> PipelineAsync()
+    public async Task<IReadOnlyList<PipelineStageDto>> PipelineAsync(int? recruiterId = null)
     {
         using var conn = Open();
         return (await conn.QueryAsync<PipelineStageDto>(
-            "SELECT * FROM fn_dashboard_pipeline()")).ToList();
+            "SELECT * FROM fn_dashboard_pipeline(@recruiterId)", new { recruiterId })).ToList();
     }
 
-    public async Task<IReadOnlyList<FlaggedApplicationDto>> FlaggedAsync(int page, int pageSize)
+    public async Task<IReadOnlyList<FlaggedApplicationDto>> FlaggedAsync(int page, int pageSize, int? recruiterId = null)
     {
         using var conn = Open();
         return (await conn.QueryAsync<FlaggedApplicationDto>(
-            "SELECT * FROM fn_dashboard_flagged_list(@page, @pageSize)",
-            new { page, pageSize })).ToList();
+            "SELECT * FROM fn_dashboard_flagged_list(@page, @pageSize, @recruiterId)",
+            new { page, pageSize, recruiterId })).ToList();
     }
 }

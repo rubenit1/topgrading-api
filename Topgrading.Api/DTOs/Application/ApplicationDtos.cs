@@ -17,6 +17,8 @@ public sealed record ApplicationDto
     public DateTime? SubmittedAt    { get; init; }
     public long      FlagCount      { get; init; }
     public DateTime  CreatedAt      { get; init; }
+    public long      TotalCount     { get; init; }
+    public bool      VacancyOpen    { get; init; }
 }
 
 public sealed record ChangeApplicationStatusDto

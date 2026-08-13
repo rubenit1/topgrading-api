@@ -67,8 +67,13 @@ public sealed class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         // The limiter partitions by IP and this host is shared by the whole collection, so a
         // production-sized budget would make unrelated tests fail depending on execution order.
         // The rate-limiting test spins up its own host with a small budget instead.
-        builder.UseSetting("RateLimit:AuthPermitLimit", "1000");
-        builder.UseSetting("RateLimit:GlobalPermitLimit", "1000");
+        //
+        // El número es holgado a propósito y no "suficiente para hoy": con 1000 la suite empezó a
+        // devolver 429 al llegar a 365 tests, y el fallo caía en un test de vacantes que no tiene
+        // nada que ver con el limitador. Un presupuesto que hay que ir subiendo cada vez que se
+        // agregan pruebas es una bomba de tiempo, no un límite.
+        builder.UseSetting("RateLimit:AuthPermitLimit", "1000000");
+        builder.UseSetting("RateLimit:GlobalPermitLimit", "1000000");
 
         // A route that exists only in the test host and carries no [Authorize] metadata.
         // It is the only way to prove the fallback policy really denies by default: an unknown

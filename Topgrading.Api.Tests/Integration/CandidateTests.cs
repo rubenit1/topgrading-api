@@ -565,6 +565,117 @@ public sealed class CandidateTests : IntegrationTest
         Assert.Single(page!);
     }
 
+    [Fact]
+    public async Task Applications_are_filtered_by_recruiter_id()
+    {
+        var staff      = await StaffClientAsync();
+        var recruiter1 = await SeedUserAsync(RoleCode.Recruiter);
+        var recruiter2 = await SeedUserAsync(RoleCode.Recruiter);
+
+        var templateId = await QuerySingleAsync<short>("SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+        var client = await staff.PostAsJsonAsync("/api/client", new { name = $"Client {Guid.NewGuid():N}"[..24] });
+        var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var vac1 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Pos1", positionTemplateId = templateId, recruiterId = recruiter1 });
+        var vac1Id = (await vac1.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var vac2 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Pos2", positionTemplateId = templateId, recruiterId = recruiter2 });
+        var vac2Id = (await vac2.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var app1 = await EnrolAsync(staff, NewDpi(), "Cand1", NewEmail(), vac1Id);
+        var app2 = await EnrolAsync(staff, NewDpi(), "Cand2", NewEmail(), vac2Id);
+
+        var listR1 = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?recruiterId={recruiter1}");
+        Assert.NotNull(listR1);
+        Assert.Contains(listR1, a => a.Id == app1.ApplicationId);
+        Assert.DoesNotContain(listR1, a => a.Id == app2.ApplicationId);
+
+        var listR2 = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?recruiterId={recruiter2}");
+        Assert.NotNull(listR2);
+        Assert.Contains(listR2, a => a.Id == app2.ApplicationId);
+        Assert.DoesNotContain(listR2, a => a.Id == app1.ApplicationId);
+    }
+
+    [Fact]
+    public async Task Applications_are_filtered_by_submitted_flag()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var appUnsub  = await EnrolAsync(staff, NewDpi(), "Unsubmitted", NewEmail(), vacancyId);
+        var appSub    = await EnrolAsync(staff, NewDpi(), "Submitted", NewEmail(), vacancyId);
+
+        await ExecuteAsync("UPDATE application SET submitted_at = now() WHERE id = @id", new { id = appSub.ApplicationId });
+
+        var submittedTrue = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?vacancyId={vacancyId}&submitted=true");
+        Assert.NotNull(submittedTrue);
+        Assert.Contains(submittedTrue, a => a.Id == appSub.ApplicationId);
+        Assert.DoesNotContain(submittedTrue, a => a.Id == appUnsub.ApplicationId);
+        Assert.All(submittedTrue, a => Assert.NotNull(a.SubmittedAt));
+
+        var submittedFalse = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?vacancyId={vacancyId}&submitted=false");
+        Assert.NotNull(submittedFalse);
+        Assert.Contains(submittedFalse, a => a.Id == appUnsub.ApplicationId);
+        Assert.DoesNotContain(submittedFalse, a => a.Id == appSub.ApplicationId);
+        Assert.All(submittedFalse, a => Assert.Null(a.SubmittedAt));
+
+        var omitted = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?vacancyId={vacancyId}");
+        Assert.NotNull(omitted);
+        Assert.Contains(omitted, a => a.Id == appSub.ApplicationId);
+        Assert.Contains(omitted, a => a.Id == appUnsub.ApplicationId);
+    }
+
+    [Fact]
+    public async Task Applications_are_ordered_with_oldest_submitted_waiting_first()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var app1      = await EnrolAsync(staff, NewDpi(), "OldSubmitted", NewEmail(), vacancyId);
+        var app2      = await EnrolAsync(staff, NewDpi(), "NewSubmitted", NewEmail(), vacancyId);
+
+        await ExecuteAsync("UPDATE application SET submitted_at = now() - interval '2 days' WHERE id = @id", new { id = app1.ApplicationId });
+        await ExecuteAsync("UPDATE application SET submitted_at = now() - interval '1 hour' WHERE id = @id", new { id = app2.ApplicationId });
+
+        var list = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?vacancyId={vacancyId}&submitted=true");
+        Assert.NotNull(list);
+        Assert.True(list.Length >= 2);
+        var ids = list.Select(a => a.Id).ToArray();
+        Assert.True(Array.IndexOf(ids, app1.ApplicationId) < Array.IndexOf(ids, app2.ApplicationId));
+    }
+
+    [Fact]
+    public async Task Application_total_count_reflects_actual_unpaginated_total()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        for (int i = 0; i < 5; i++)
+        {
+            await EnrolAsync(staff, NewDpi(), $"Cand{i}", NewEmail(), vacancyId);
+        }
+
+        var page = await staff.GetFromJsonAsync<ApplicationBody[]>($"/api/application?vacancyId={vacancyId}&page=1&pageSize=2");
+        Assert.NotNull(page);
+        Assert.Equal(2, page.Length);
+        Assert.All(page, a => Assert.Equal(5, a.TotalCount));
+    }
+
+    [Fact]
+    public async Task Application_dto_indicates_whether_vacancy_is_open()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var app       = await EnrolAsync(staff, NewDpi(), "Cand", NewEmail(), vacancyId);
+
+        var before = await staff.GetFromJsonAsync<ApplicationBody>($"/api/application/{app.ApplicationId}");
+        Assert.NotNull(before);
+        Assert.True(before.VacancyOpen);
+
+        await ExecuteAsync("UPDATE vacancy SET open = false WHERE id = @id", new { id = vacancyId });
+
+        var after = await staff.GetFromJsonAsync<ApplicationBody>($"/api/application/{app.ApplicationId}");
+        Assert.NotNull(after);
+        Assert.False(after.VacancyOpen);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static string NewDpi() =>
@@ -633,6 +744,6 @@ public sealed class CandidateTests : IntegrationTest
 
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent, string Message);
     private sealed record CandidateBody(int Id, string? NationalId, string FullName, string Email);
-    private sealed record ApplicationBody(int Id, string StatusCode, DateTime? SubmittedAt);
+    private sealed record ApplicationBody(int Id, string StatusCode, DateTime? SubmittedAt, long TotalCount, bool VacancyOpen);
     private sealed record CreatedBody(int Id, string Message);
 }

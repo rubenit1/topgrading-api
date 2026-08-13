@@ -9,7 +9,7 @@ public sealed class ApplicationRepo
 {
     private const string ApplicationFn =
         "SELECT * FROM fn_crud_application(@option::char(1), @id, @candidateId, @vacancyId, "
-      + "@statusCode, @page, @pageSize, @actorId)";
+      + "@statusCode, @page, @pageSize, @actorId, @recruiterId, @submitted)";
 
     private readonly string _cs;
 
@@ -19,15 +19,17 @@ public sealed class ApplicationRepo
 
     private static object ApplicationArgs(
         string option, int? id = null, int? candidateId = null, int? vacancyId = null,
-        string? statusCode = null, int page = 1, int pageSize = 20, int? actorId = null)
-        => new { option, id, candidateId, vacancyId, statusCode, page, pageSize, actorId };
+        string? statusCode = null, int page = 1, int pageSize = 20, int? actorId = null,
+        int? recruiterId = null, bool? submitted = null)
+        => new { option, id, candidateId, vacancyId, statusCode, page, pageSize, actorId, recruiterId, submitted };
 
     public async Task<IReadOnlyList<ApplicationDto>> ListApplicationsAsync(
-        int? candidateId, int? vacancyId, string? statusCode, int page, int pageSize)
+        int? candidateId, int? vacancyId, string? statusCode, int? recruiterId, bool? submitted, int page, int pageSize)
     {
         using var conn = Open();
         return (await conn.QueryAsync<ApplicationDto>(ApplicationFn, ApplicationArgs(
             "R", candidateId: candidateId, vacancyId: vacancyId, statusCode: statusCode,
+            recruiterId: recruiterId, submitted: submitted,
             page: page, pageSize: pageSize))).ToList();
     }
 

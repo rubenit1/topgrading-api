@@ -129,6 +129,43 @@ public sealed class DashboardTests : IntegrationTest
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Dashboard_endpoints_filter_by_recruiter_id()
+    {
+        var staff      = await StaffClientAsync();
+        var recruiter1 = await SeedUserAsync(RoleCode.Recruiter);
+        var recruiter2 = await SeedUserAsync(RoleCode.Recruiter);
+
+        var templateId = await QuerySingleAsync<short>("SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+        var client = await staff.PostAsJsonAsync("/api/client", new { name = $"Client {Guid.NewGuid():N}"[..24] });
+        var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var vac1 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Vac1", positionTemplateId = templateId, recruiterId = recruiter1 });
+        var vac1Id = (await vac1.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var vac2 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Vac2", positionTemplateId = templateId, recruiterId = recruiter2 });
+        var vac2Id = (await vac2.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        var app1Id = await EnrolCandidateAsync(staff, vac1Id);
+
+        var ind1 = await staff.GetFromJsonAsync<IndicatorsBody>($"/api/dashboard?recruiterId={recruiter1}");
+        var ind2 = await staff.GetFromJsonAsync<IndicatorsBody>($"/api/dashboard?recruiterId={recruiter2}");
+
+        Assert.Equal(1, ind1!.OpenVacancies);
+        Assert.Equal(1, ind2!.OpenVacancies);
+        Assert.Equal(1, ind1.ActiveApplications);
+        Assert.Equal(0, ind2.ActiveApplications);
+
+        var pipe1 = await staff.GetFromJsonAsync<StageBody[]>($"/api/dashboard/pipeline?recruiterId={recruiter1}");
+        var pipe2 = await staff.GetFromJsonAsync<StageBody[]>($"/api/dashboard/pipeline?recruiterId={recruiter2}");
+
+        var invited1 = pipe1!.First(s => s.StatusCode == "INVITED").ApplicationCount;
+        var invited2 = pipe2!.First(s => s.StatusCode == "INVITED").ApplicationCount;
+
+        Assert.Equal(1, invited1);
+        Assert.Equal(0, invited2);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private async Task<int> SeedApplicationAsync(HttpClient staff, bool submitted)
