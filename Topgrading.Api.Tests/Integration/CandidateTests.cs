@@ -396,6 +396,24 @@ public sealed class CandidateTests : IntegrationTest
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("1609010070101")]       // wrong check digit (expected 6, got 7)
+    [InlineData("1609010060001")]       // department 00 out of range
+    [InlineData("1609010062301")]       // department 23 out of range
+    [InlineData("1609010061806")]       // municipality 06 in department 18 (only has 5)
+    public async Task Direct_sql_fn_candidate_enrol_rejects_invalid_dpi(string nationalId)
+    {
+        var staff = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+
+        var result = await QuerySingleAsync<(string Message, int Code)>(
+            @"SELECT message, code FROM fn_candidate_enrol(
+                @nationalId, 'Ana Direct', @email, @vacancyId, 'hash', now() + interval '7 days', 1)",
+            new { nationalId, email = NewEmail(), vacancyId });
+
+        Assert.Equal(40001, result.Code);
+    }
+
     [Fact]
     public async Task An_invalid_payload_is_rejected()
     {

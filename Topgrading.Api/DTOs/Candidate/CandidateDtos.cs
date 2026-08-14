@@ -66,7 +66,7 @@ public sealed record EnrolResultDto
 
 public sealed record CreateCandidateDto
 {
-    [Required, RegularExpression(@"^\d{13}$", ErrorMessage = "The DPI must be 13 digits.")]
+    [Required, NationalId]
     public string NationalId { get; init; } = string.Empty;
 
     [Required, MaxLength(200)]

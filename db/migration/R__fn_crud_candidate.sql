@@ -541,14 +541,50 @@ RETURNS TABLE (
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_candidate  candidate%ROWTYPE;
-    v_user_id    integer;
-    v_role_id    smallint;
+    v_candidate   candidate%ROWTYPE;
+    v_user_id     integer;
+    v_role_id     smallint;
+    v_depto       integer;
+    v_muni        integer;
+    v_check_digit integer;
+    v_sum         integer;
+    v_max_munis   integer[] := ARRAY[17, 8, 16, 16, 13, 14, 19, 8, 24, 21, 9, 30, 32, 21, 8, 17, 14, 5, 11, 11, 7, 17];
 BEGIN
     IF p_national_id IS NULL OR btrim(p_national_id) = ''
        OR p_full_name IS NULL OR btrim(p_full_name) = ''
        OR p_email IS NULL OR btrim(p_email) = '' THEN
         RETURN QUERY SELECT 'Required fields are missing.'::varchar, 40001,
+            NULL::integer, NULL::integer, false;
+        RETURN;
+    END IF;
+
+    IF p_national_id !~ '^\d{13}$' THEN
+        RETURN QUERY SELECT 'Invalid national ID.'::varchar, 40001,
+            NULL::integer, NULL::integer, false;
+        RETURN;
+    END IF;
+
+    v_depto := substring(p_national_id from 10 for 2)::integer;
+    v_muni  := substring(p_national_id from 12 for 2)::integer;
+    v_check_digit := substring(p_national_id from 9 for 1)::integer;
+
+    IF v_depto < 1 OR v_depto > 22 OR v_muni < 1 OR v_muni > v_max_munis[v_depto] THEN
+        RETURN QUERY SELECT 'Invalid national ID.'::varchar, 40001,
+            NULL::integer, NULL::integer, false;
+        RETURN;
+    END IF;
+
+    v_sum := (substring(p_national_id from 1 for 1)::integer * 2)
+           + (substring(p_national_id from 2 for 1)::integer * 3)
+           + (substring(p_national_id from 3 for 1)::integer * 4)
+           + (substring(p_national_id from 4 for 1)::integer * 5)
+           + (substring(p_national_id from 5 for 1)::integer * 6)
+           + (substring(p_national_id from 6 for 1)::integer * 7)
+           + (substring(p_national_id from 7 for 1)::integer * 8)
+           + (substring(p_national_id from 8 for 1)::integer * 9);
+
+    IF (v_sum % 11) <> v_check_digit THEN
+        RETURN QUERY SELECT 'Invalid national ID.'::varchar, 40001,
             NULL::integer, NULL::integer, false;
         RETURN;
     END IF;
