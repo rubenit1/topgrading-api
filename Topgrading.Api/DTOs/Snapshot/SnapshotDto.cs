@@ -78,6 +78,14 @@ public sealed record SnapshotBlockDto
     public string SupervisorRatingLabel{ get; init; } = string.Empty;
     /// <summary>Band "Evaluación de Desempeño": the colour of this rating.</summary>
     public string RatingColorHex       { get; init; } = string.Empty;
+
+    public string? ReferenceOutcomeCode     { get; init; }
+    public string? ReferenceOutcomeLabel    { get; init; }
+    public string? VerifiedRatingCode       { get; init; }
+    public string? VerifiedRatingLabel      { get; init; }
+    public string? VerifiedRatingColorHex   { get; init; }
+    public bool?   RatingMatches            { get; init; }
+    public bool    Discrepancy              { get; init; }
 }
 
 public sealed record EmploymentGapDto(DateOnly From, DateOnly To, int Months);

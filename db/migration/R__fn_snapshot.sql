@@ -83,27 +83,49 @@ $$;
 -- renderer never has to guess a palette.
 CREATE OR REPLACE FUNCTION fn_snapshot_job_list(p_application_id integer)
 RETURNS TABLE (
-    job_id                  integer,
-    sort_order              smallint,
-    company_name            varchar,
-    position_name           varchar,
-    start_date              date,
-    end_date                date,
-    monthly_salary          numeric,
-    leaving_reason_code     char,
-    leaving_reason_label    varchar,
-    supervisor_rating_code  char,
-    supervisor_rating_label varchar,
-    rating_color_hex        char
+    job_id                    integer,
+    sort_order                smallint,
+    company_name              varchar,
+    position_name             varchar,
+    start_date                date,
+    end_date                  date,
+    monthly_salary            numeric,
+    leaving_reason_code       char,
+    leaving_reason_label      varchar,
+    supervisor_rating_code    char,
+    supervisor_rating_label   varchar,
+    rating_color_hex          char,
+    reference_outcome_code    char,
+    reference_outcome_label   varchar,
+    verified_rating_code      char,
+    verified_rating_label     varchar,
+    verified_rating_color_hex char,
+    rating_matches            boolean,
+    discrepancy               boolean
 )
 LANGUAGE sql
 AS $$
     SELECT j.id, j.sort_order, j.company_name, j.position_name, j.start_date, j.end_date,
            j.monthly_salary, j.leaving_reason_code, lr.label,
-           j.supervisor_rating_code, sr.label, sr.color_hex
+           j.supervisor_rating_code, sr.label, sr.color_hex,
+           rc.outcome_code, ro.label,
+           rc.verified_rating_code, vsr.label, vsr.color_hex,
+           CASE
+               WHEN rc.outcome_code = 'C' AND rc.verified_rating_code IS NOT NULL
+               THEN (j.supervisor_rating_code = rc.verified_rating_code)
+               ELSE NULL
+           END AS rating_matches,
+           CASE
+               WHEN rc.outcome_code = 'C' AND rc.verified_rating_code IS NOT NULL
+               THEN (j.supervisor_rating_code <> rc.verified_rating_code)
+               ELSE false
+           END AS discrepancy
       FROM job j
       JOIN leaving_reason lr    ON lr.code = j.leaving_reason_code
       JOIN supervisor_rating sr ON sr.code = j.supervisor_rating_code
+      LEFT JOIN reference_check rc ON rc.job_id = j.id
+      LEFT JOIN reference_outcome ro ON ro.code = rc.outcome_code
+      LEFT JOIN supervisor_rating vsr ON vsr.code = rc.verified_rating_code
      WHERE j.application_id = p_application_id
      ORDER BY j.start_date, j.sort_order;
 $$;

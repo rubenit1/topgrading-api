@@ -5,18 +5,25 @@ namespace Topgrading.Api.Services;
 /// <summary>One job as it comes back from <c>fn_snapshot_job_list</c>.</summary>
 public sealed record SnapshotJobRow
 {
-    public int       JobId                 { get; init; }
-    public short     SortOrder             { get; init; }
-    public string    CompanyName           { get; init; } = string.Empty;
-    public string    PositionName          { get; init; } = string.Empty;
-    public DateOnly  StartDate             { get; init; }
-    public DateOnly? EndDate               { get; init; }
-    public decimal   MonthlySalary         { get; init; }
-    public string    LeavingReasonCode     { get; init; } = string.Empty;
-    public string    LeavingReasonLabel    { get; init; } = string.Empty;
-    public string    SupervisorRatingCode  { get; init; } = string.Empty;
-    public string    SupervisorRatingLabel { get; init; } = string.Empty;
-    public string    RatingColorHex        { get; init; } = string.Empty;
+    public int       JobId                   { get; init; }
+    public short     SortOrder               { get; init; }
+    public string    CompanyName             { get; init; } = string.Empty;
+    public string    PositionName            { get; init; } = string.Empty;
+    public DateOnly  StartDate               { get; init; }
+    public DateOnly? EndDate                 { get; init; }
+    public decimal   MonthlySalary           { get; init; }
+    public string    LeavingReasonCode       { get; init; } = string.Empty;
+    public string    LeavingReasonLabel      { get; init; } = string.Empty;
+    public string    SupervisorRatingCode    { get; init; } = string.Empty;
+    public string    SupervisorRatingLabel   { get; init; } = string.Empty;
+    public string    RatingColorHex          { get; init; } = string.Empty;
+    public string?   ReferenceOutcomeCode    { get; init; }
+    public string?   ReferenceOutcomeLabel   { get; init; }
+    public string?   VerifiedRatingCode      { get; init; }
+    public string?   VerifiedRatingLabel     { get; init; }
+    public string?   VerifiedRatingColorHex  { get; init; }
+    public bool?     RatingMatches           { get; init; }
+    public bool      Discrepancy             { get; init; }
 }
 
 /// <summary>
@@ -60,21 +67,28 @@ public static class SnapshotBuilder
 
             return new SnapshotBlockDto
             {
-                JobId                 = job.JobId,
-                PositionNumber        = index + 1,
-                CompanyLetter         = letters[job.CompanyName.Trim()],
-                CompanyName           = job.CompanyName,
-                PositionName          = job.PositionName,
-                StartDate             = job.StartDate,
-                EndDate               = end,
-                IsCurrent             = job.EndDate is null,
-                MonthlySalary         = job.MonthlySalary,
-                Months                = MonthsBetween(job.StartDate, end),
-                LeavingReasonCode     = job.LeavingReasonCode,
-                LeavingReasonLabel    = job.LeavingReasonLabel,
-                SupervisorRatingCode  = job.SupervisorRatingCode,
-                SupervisorRatingLabel = job.SupervisorRatingLabel,
-                RatingColorHex        = job.RatingColorHex
+                JobId                  = job.JobId,
+                PositionNumber         = index + 1,
+                CompanyLetter          = letters[job.CompanyName.Trim()],
+                CompanyName            = job.CompanyName,
+                PositionName           = job.PositionName,
+                StartDate              = job.StartDate,
+                EndDate                = end,
+                IsCurrent              = job.EndDate is null,
+                MonthlySalary          = job.MonthlySalary,
+                Months                 = MonthsBetween(job.StartDate, end),
+                LeavingReasonCode      = job.LeavingReasonCode,
+                LeavingReasonLabel     = job.LeavingReasonLabel,
+                SupervisorRatingCode   = job.SupervisorRatingCode,
+                SupervisorRatingLabel  = job.SupervisorRatingLabel,
+                RatingColorHex         = job.RatingColorHex,
+                ReferenceOutcomeCode   = job.ReferenceOutcomeCode,
+                ReferenceOutcomeLabel  = job.ReferenceOutcomeLabel,
+                VerifiedRatingCode     = job.VerifiedRatingCode,
+                VerifiedRatingLabel    = job.VerifiedRatingLabel,
+                VerifiedRatingColorHex = job.VerifiedRatingColorHex,
+                RatingMatches          = job.RatingMatches,
+                Discrepancy            = job.Discrepancy
             };
         }).ToList();
 
