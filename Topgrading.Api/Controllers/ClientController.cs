@@ -37,10 +37,16 @@ public sealed class ClientController : ApiControllerBase
             ? Ok(client)
             : Problem(ErrorCode.NotFound, "Not found");
 
+    [HttpGet("{id:int}/monthly")]
+    public async Task<ActionResult<IEnumerable<ClientMonthlyHistoryDto>>> Monthly(
+        int id,
+        [FromQuery, Range(1, 36)] int months = 12)
+        => Ok(await _repo.MonthlyHistoryAsync(id, months));
+
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] ClientCreateDto dto)
     {
-        var (result, id) = await _repo.CreateAsync(dto.Name, CurrentUserId);
+        var (result, id) = await _repo.CreateAsync(dto, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
 
         await _auth.WriteAuditAsync(
@@ -52,7 +58,7 @@ public sealed class ClientController : ApiControllerBase
     [HttpPut("{id:int}")]
     public async Task<IActionResult> Update(int id, [FromBody] ClientUpdateDto dto)
     {
-        var result = await _repo.UpdateAsync(id, dto.Name, CurrentUserId);
+        var result = await _repo.UpdateAsync(id, dto, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
 
         await _auth.WriteAuditAsync(

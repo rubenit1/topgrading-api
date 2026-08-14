@@ -8,7 +8,10 @@ namespace Topgrading.Api.Repositories;
 public sealed class ClientRepo
 {
     private const string Fn =
-        "SELECT * FROM fn_crud_client(@option::char(1), @id, @name, @page, @pageSize, @actorId)";
+        "SELECT * FROM fn_crud_client(@option::char(1), @id, @name, @contactName, @contactPhone1, @contactPhone2, @email, @nit, @page, @pageSize, @actorId)";
+
+    private const string FnMonthly =
+        "SELECT * FROM fn_client_monthly_history(@clientId, @months)";
 
     private readonly string _cs;
 
@@ -18,14 +21,37 @@ public sealed class ClientRepo
 
     private static object Args(
         string option, int? id = null, string? name = null,
+        string? contactName = null, string? contactPhone1 = null, string? contactPhone2 = null,
+        string? email = null, string? nit = null,
         int page = 1, int pageSize = 20, int? actorId = null)
-        => new { option, id, name, page, pageSize, actorId };
+        => new
+        {
+            option,
+            id,
+            name,
+            contactName,
+            contactPhone1,
+            contactPhone2,
+            email,
+            nit,
+            page,
+            pageSize,
+            actorId
+        };
 
-    public async Task<(ProcMsg Result, int? Id)> CreateAsync(string name, int actorId)
+    public async Task<(ProcMsg Result, int? Id)> CreateAsync(ClientCreateDto dto, int actorId)
     {
         using var conn = Open();
         var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
-            Fn, Args("C", name: name, actorId: actorId));
+            Fn,
+            Args("C",
+                name: dto.Name,
+                contactName: dto.ContactName,
+                contactPhone1: dto.ContactPhone1,
+                contactPhone2: dto.ContactPhone2,
+                email: dto.Email,
+                nit: dto.Nit,
+                actorId: actorId));
 
         return (new ProcMsg(row?.Message, row?.Code), row?.Id);
     }
@@ -43,11 +69,20 @@ public sealed class ClientRepo
         return await conn.QueryFirstOrDefaultAsync<ClientDto>(Fn, Args("I", id));
     }
 
-    public async Task<ProcMsg> UpdateAsync(int id, string name, int actorId)
+    public async Task<ProcMsg> UpdateAsync(int id, ClientUpdateDto dto, int actorId)
     {
         using var conn = Open();
         var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
-            Fn, Args("U", id, name, actorId: actorId));
+            Fn,
+            Args("U",
+                id: id,
+                name: dto.Name,
+                contactName: dto.ContactName,
+                contactPhone1: dto.ContactPhone1,
+                contactPhone2: dto.ContactPhone2,
+                email: dto.Email,
+                nit: dto.Nit,
+                actorId: actorId));
 
         return new ProcMsg(row?.Message, row?.Code);
     }
@@ -68,5 +103,12 @@ public sealed class ClientRepo
             Fn, Args("A", id, actorId: actorId));
 
         return new ProcMsg(row?.Message, row?.Code);
+    }
+
+    public async Task<IReadOnlyList<ClientMonthlyHistoryDto>> MonthlyHistoryAsync(int clientId, int months)
+    {
+        using var conn = Open();
+        return (await conn.QueryAsync<ClientMonthlyHistoryDto>(
+            FnMonthly, new { clientId, months })).ToList();
     }
 }
