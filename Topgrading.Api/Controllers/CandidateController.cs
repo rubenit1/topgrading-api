@@ -172,7 +172,20 @@ public sealed class CandidateController : ApiControllerBase
 
         if (!Succeeded(result)) return Problem(result);
 
-        // TODO(mail): deliver credential.Plain by e-mail.
+        var candidate = await _repo.GetAsync(id);
+        if (candidate is not null)
+        {
+            try
+            {
+                await _email.SendCandidateCredentialsAsync(
+                    candidate.Email, candidate.FullName, credential.Plain, "el proceso de selección");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to resend candidate credentials email to {Email}", candidate.Email);
+            }
+        }
+
         await _auth.WriteAuditAsync(
             CurrentUserId, AuditAction.CredentialsResent, AuditEntity.Candidate, id, ClientIp);
 
