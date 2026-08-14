@@ -54,7 +54,13 @@ es "este señor miente", es **qué se verificó y qué encontramos**:
 
 Es un **conteo verificable**, no una opinión. Dice exactamente lo mismo al CEO que teme que le
 mientan —de hecho se lo dice mejor, porque puede ver dónde— y no pone a Assertive a firmar un juicio
-de carácter. **La decisión es tuya; si querés el índice tal cual, decilo y se hace.**
+de carácter.
+
+> ### ✅ Decidido (2026-08-14)
+>
+> **No hay índice.** Va **una línea de apoyo**, factual, con el conteo y la fuente. Nada que
+> puntúe, califique ni etiquete a la persona. No lo reabras ni propongas un porcentaje "porque se
+> ve mejor": la línea es el entregable.
 
 ---
 
