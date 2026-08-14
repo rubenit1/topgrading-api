@@ -56,7 +56,7 @@ Es un **conteo verificable**, no una opinión. Dice exactamente lo mismo al CEO 
 mientan —de hecho se lo dice mejor, porque puede ver dónde— y no pone a Assertive a firmar un juicio
 de carácter.
 
-> ### ✅ Decidido (2026-08-14)
+> ### Decidido (2026-08-14)
 >
 > **No hay índice.** Va **una línea de apoyo**, factual, con el conteo y la fuente. Nada que
 > puntúe, califique ni etiquete a la persona. No lo reabras ni propongas un porcentaje "porque se

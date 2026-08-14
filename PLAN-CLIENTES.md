@@ -89,7 +89,7 @@ contra las tablas, no contra la misma función.
 
 ### C-2 · El histórico mensual — se calcula, no se almacena
 
-⚠️ **Éste es el punto donde es fácil equivocarse.** La forma intuitiva es una tabla
+**Éste es el punto donde es fácil equivocarse.** La forma intuitiva es una tabla
 `client_monthly_stats` que se va llenando. **No lo hagas.** El `CLAUDE.md` es explícito:
 
 > **3FN**: nada de datos derivados ni columnas duplicadas entre tablas (los conteos se calculan, no
@@ -132,7 +132,7 @@ Hoy las empresas se crean sueltas desde el formulario de vacante, y no hay dónd
 **Dónde va.** Junto a las competencias, en `/catalogos`, que es la sección de administración y hoy
 sólo tiene un catálogo. Conviene que tenga dos secciones o dos pestañas.
 
-⚠️ **Esto es una decisión, no un detalle técnico. Preguntá antes de implementarla.**
+**Esto es una decisión, no un detalle técnico. Preguntá antes de implementarla.**
 `/catalogos` está protegido con `AdminOnly`, pero hoy **una reclutadora puede crear un cliente**
 desde el formulario de vacante (`ClientController` es `Staff`, sólo la baja y la reactivación son
 `AdminOnly`). Hay que decidir:

@@ -134,7 +134,7 @@ Es el que más valor tiene: es lo que se le enseña al cliente para renovar.
 
 Mismas métricas agrupadas por quien lleva el proceso.
 
-⚠️ **Una advertencia de producto, no técnica.** Son tres personas sobre una base compartida donde
+**Una advertencia de producto, no técnica.** Son tres personas sobre una base compartida donde
 *"cualquiera puede retomar el proceso de otra"* — eso es un principio del producto, no un accidente.
 Un reporte que las compara entre sí, con números chicos, invita a leer como rendimiento lo que
 puede ser reparto de trabajo o suerte en la dificultad de las vacantes.

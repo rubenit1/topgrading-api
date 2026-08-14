@@ -100,7 +100,7 @@ prueba**: verificar con la misma función es circular.
 
 ---
 
-### A-3 · El límite de reenvío existe en la documentación y no en el código ⚠️ PREGUNTAR
+### A-3 · El límite de reenvío existe en la documentación y no en el código PREGUNTAR
 
 `CLAUDE.md` dice: *"Reenvío de credenciales: sólo a rol Candidate, **con límite**"*. En la base no
 hay ninguna guarda; `V001__schema.sql:57` dice que el conteo se deriva y nunca se almacena. Y
@@ -116,7 +116,7 @@ hay ninguna guarda; `V001__schema.sql:57` dice que el conteo se deriva y nunca s
 
 ---
 
-### A-4 · El reenvío no comprueba si el proceso está cerrado ⚠️ PREGUNTAR
+### A-4 · El reenvío no comprueba si el proceso está cerrado PREGUNTAR
 
 De las cuatro operaciones que la interfaz declara apagadas al cerrar un proceso, tres ya las hace
 cumplir el servidor. Ésta no: `POST /candidate/{id}/resend-credentials` opera sobre la persona, no
