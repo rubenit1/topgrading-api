@@ -220,8 +220,8 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     v_months_count integer := LEAST(GREATEST(COALESCE(p_months, 12), 1), 36);
-    v_end_month    date    := date_trunc('month', now())::date;
-    v_start_month  date    := date_trunc('month', now() - ((v_months_count - 1) || ' months')::interval)::date;
+    v_end_month   date := date_trunc('month', now() AT TIME ZONE 'America/Guatemala')::date;
+    v_start_month date := (date_trunc('month', now() AT TIME ZONE 'America/Guatemala') - ((p_months - 1) || ' months')::interval)::date;
 BEGIN
     RETURN QUERY
     WITH months AS (
@@ -229,26 +229,26 @@ BEGIN
         FROM generate_series(v_start_month::timestamptz, v_end_month::timestamptz, '1 month'::interval) s
     ),
     cands AS (
-        SELECT date_trunc('month', a.created_at)::date AS m,
+        SELECT date_trunc('month', a.created_at AT TIME ZONE 'America/Guatemala')::date AS m,
                count(*)::bigint AS count
         FROM application a
         JOIN vacancy v ON v.id = a.vacancy_id
         WHERE v.client_id = p_client_id
-          AND a.created_at >= v_start_month
-          AND a.created_at < (v_end_month + '1 month'::interval)
+          AND (a.created_at AT TIME ZONE 'America/Guatemala') >= v_start_month
+          AND (a.created_at AT TIME ZONE 'America/Guatemala') < (v_end_month + '1 month'::interval)
         GROUP BY 1
     ),
     vacs AS (
-        SELECT date_trunc('month', v.created_at)::date AS m,
+        SELECT date_trunc('month', v.created_at AT TIME ZONE 'America/Guatemala')::date AS m,
                count(*)::bigint AS count
         FROM vacancy v
         WHERE v.client_id = p_client_id
-          AND v.created_at >= v_start_month
-          AND v.created_at < (v_end_month + '1 month'::interval)
+          AND (v.created_at AT TIME ZONE 'America/Guatemala') >= v_start_month
+          AND (v.created_at AT TIME ZONE 'America/Guatemala') < (v_end_month + '1 month'::interval)
         GROUP BY 1
     ),
     hired AS (
-        SELECT date_trunc('month', COALESCE(e.decided_at, a.updated_at, a.created_at))::date AS m,
+        SELECT date_trunc('month', COALESCE(e.decided_at, a.updated_at, a.created_at) AT TIME ZONE 'America/Guatemala')::date AS m,
                count(*)::bigint AS count
         FROM application a
         JOIN vacancy v ON v.id = a.vacancy_id
@@ -256,8 +256,8 @@ BEGIN
         LEFT JOIN application_evaluation e ON e.application_id = a.id
         WHERE v.client_id = p_client_id
           AND st.code = 'ACCEPTED'
-          AND COALESCE(e.decided_at, a.updated_at, a.created_at) >= v_start_month
-          AND COALESCE(e.decided_at, a.updated_at, a.created_at) < (v_end_month + '1 month'::interval)
+          AND (COALESCE(e.decided_at, a.updated_at, a.created_at) AT TIME ZONE 'America/Guatemala') >= v_start_month
+          AND (COALESCE(e.decided_at, a.updated_at, a.created_at) AT TIME ZONE 'America/Guatemala') < (v_end_month + '1 month'::interval)
         GROUP BY 1
     )
     SELECT m.m AS month,

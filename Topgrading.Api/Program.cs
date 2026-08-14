@@ -171,6 +171,7 @@ builder.Services.AddScoped<FormRepo>();
 builder.Services.AddScoped<EvaluationRepo>();
 builder.Services.AddScoped<SnapshotRepo>();
 builder.Services.AddScoped<DashboardRepo>();
+builder.Services.AddScoped<ReportRepo>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
