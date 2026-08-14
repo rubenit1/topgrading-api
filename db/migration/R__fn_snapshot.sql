@@ -81,6 +81,14 @@ $$;
 -- One row per job, in the order they are drawn: chronological, not the order the candidate
 -- happened to type them in. Each block carries its own colour for the performance band, so the
 -- renderer never has to guess a palette.
+-- El DROP no es decorativo: `CREATE OR REPLACE` no puede cambiar el tipo de retorno de una
+-- función, y a ésta se le agregaron columnas (las del TORC). Contra una base vacía —la de los
+-- tests, que Testcontainers levanta nueva— la función se crea por primera vez y nada falla; contra
+-- una base que ya existe, Flyway aborta con "use DROP FUNCTION first" y el despliegue se cae.
+-- Ninguna vista depende de ella y las funciones que la invocan no la referencian por dependencia,
+-- así que el DROP es seguro.
+DROP FUNCTION IF EXISTS fn_snapshot_job_list(integer);
+
 CREATE OR REPLACE FUNCTION fn_snapshot_job_list(p_application_id integer)
 RETURNS TABLE (
     job_id                    integer,
