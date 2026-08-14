@@ -63,7 +63,34 @@ public sealed class EvaluationRepo
             "SELECT * FROM fn_evaluation_culture_list(@applicationId)", new { applicationId })).ToList();
     }
 
+    public async Task<IReadOnlyList<ReferenceCheckDto>> ReferenceChecksAsync(int applicationId)
+    {
+        using var conn = Open();
+        return (await conn.QueryAsync<ReferenceCheckDto>(
+            "SELECT * FROM fn_evaluation_reference_checks(@applicationId)", new { applicationId })).ToList();
+    }
+
     // ---------------------------------------------------------------- writes
+
+    public async Task<ProcMsg> SaveReferenceCheckAsync(
+        int applicationId, int jobId, SaveReferenceCheckDto dto, int actorId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
+            @"SELECT * FROM fn_evaluation_save_reference_check(@applicationId, @jobId, @outcomeCode,
+                @contactedAt, @verifiedRatingCode, @verifiedPosition, @verifiedDatesMatch,
+                @notes, @actorId)",
+            new
+            {
+                applicationId, jobId, actorId,
+                outcomeCode         = dto.OutcomeCode,
+                contactedAt         = dto.ContactedAt,
+                verifiedRatingCode  = dto.VerifiedRatingCode,
+                verifiedPosition    = dto.VerifiedPosition,
+                verifiedDatesMatch  = dto.VerifiedDatesMatch,
+                notes               = dto.Notes
+            }))!;
+    }
 
     public async Task<ProcMsg> SaveInterviewAsync(
         int applicationId, int jobId, SaveInterviewDto dto, int actorId)

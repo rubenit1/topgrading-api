@@ -77,7 +77,32 @@ public sealed class EvaluationController : ApiControllerBase
             ? Ok(await _repo.CultureAnswersAsync(applicationId))
             : Problem(ErrorCode.NotFound, "Not found");
 
+    /// <summary>
+    /// Reference checks (TORC) recorded by the recruiter for each job in the application.
+    /// </summary>
+    [HttpGet("reference-checks")]
+    public async Task<ActionResult<IEnumerable<ReferenceCheckDto>>> ReferenceChecks(int applicationId)
+        => await _repo.ExistsAsync(applicationId)
+            ? Ok(await _repo.ReferenceChecksAsync(applicationId))
+            : Problem(ErrorCode.NotFound, "Not found");
+
     // ---------------------------------------------------------------- writes
+
+    /// <summary>
+    /// Records the reference check call outcome, verified rating, verified position and notes.
+    /// </summary>
+    [HttpPut("reference-checks/{jobId:int}")]
+    public async Task<IActionResult> SaveReferenceCheck(
+        int applicationId, int jobId, [FromBody] SaveReferenceCheckDto dto)
+    {
+        var result = await _repo.SaveReferenceCheckAsync(applicationId, jobId, dto, CurrentUserId);
+        if (!Succeeded(result)) return Problem(result);
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.ReferenceCheckSaved, AuditEntity.Application, applicationId, ClientIp);
+
+        return Ok(new { message = result.Message });
+    }
 
     /// <summary>
     /// The CIDS findings for one job: successes, failures, what the supervisor was like, and

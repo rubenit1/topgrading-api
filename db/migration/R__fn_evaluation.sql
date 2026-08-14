@@ -258,6 +258,142 @@ BEGIN
 END;
 $$;
 
+-- ---------------------------------------------------------------- Reference checks (TORC)
+CREATE OR REPLACE FUNCTION fn_evaluation_reference_checks(p_application_id integer)
+RETURNS TABLE (
+    job_id                    integer,
+    sort_order                smallint,
+    company_name              varchar,
+    position_name             varchar,
+    start_date                date,
+    end_date                  date,
+    declared_supervisor_name  varchar,
+    declared_supervisor_title varchar,
+    declared_supervisor_phone varchar,
+    declared_supervisor_email varchar,
+    declared_rating_code      char,
+    declared_rating_label     varchar,
+    declared_rating_color_hex char,
+    reference_check_id        integer,
+    outcome_code              char,
+    outcome_label             varchar,
+    contacted_at              timestamptz,
+    verified_rating_code      char,
+    verified_rating_label     varchar,
+    verified_rating_color_hex char,
+    verified_position         varchar,
+    verified_dates_match      boolean,
+    notes                     text,
+    rating_matches            boolean,
+    discrepancy               boolean
+)
+LANGUAGE sql
+AS $$
+    SELECT j.id,
+           j.sort_order,
+           j.company_name,
+           j.position_name,
+           j.start_date,
+           j.end_date,
+           j.supervisor_name,
+           j.supervisor_title,
+           j.supervisor_phone,
+           j.supervisor_email,
+           j.supervisor_rating_code,
+           dsr.label,
+           dsr.color_hex,
+           rc.id,
+           COALESCE(rc.outcome_code, 'P'),
+           COALESCE(ro.label, 'Pendiente'),
+           rc.contacted_at,
+           rc.verified_rating_code,
+           vsr.label,
+           vsr.color_hex,
+           rc.verified_position,
+           rc.verified_dates_match,
+           rc.notes,
+           CASE
+               WHEN rc.outcome_code = 'C' AND rc.verified_rating_code IS NOT NULL
+               THEN (j.supervisor_rating_code = rc.verified_rating_code)
+               ELSE NULL
+           END AS rating_matches,
+           CASE
+               WHEN rc.outcome_code = 'C' AND rc.verified_rating_code IS NOT NULL
+               THEN (j.supervisor_rating_code <> rc.verified_rating_code)
+               ELSE false
+           END AS discrepancy
+      FROM job j
+      JOIN supervisor_rating dsr ON dsr.code = j.supervisor_rating_code
+      LEFT JOIN reference_check rc ON rc.job_id = j.id
+      LEFT JOIN reference_outcome ro ON ro.code = rc.outcome_code
+      LEFT JOIN supervisor_rating vsr ON vsr.code = rc.verified_rating_code
+     WHERE j.application_id = p_application_id
+     ORDER BY j.start_date, j.sort_order;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_evaluation_save_reference_check(
+    p_application_id        integer,
+    p_job_id                integer,
+    p_outcome_code          char,
+    p_contacted_at          timestamptz,
+    p_verified_rating_code  char,
+    p_verified_position     varchar,
+    p_verified_dates_match  boolean,
+    p_notes                 text,
+    p_actor_id              integer
+)
+RETURNS TABLE (message varchar, code integer)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_code integer;
+BEGIN
+    SELECT g.code INTO v_code FROM fn_evaluation_editable(p_application_id) g;
+
+    IF v_code IS NOT NULL THEN
+        RETURN QUERY SELECT 'Cannot evaluate that application.'::varchar, v_code;
+        RETURN;
+    END IF;
+
+    IF NOT EXISTS (SELECT 1 FROM job j
+                    WHERE j.id = p_job_id AND j.application_id = p_application_id) THEN
+        RETURN QUERY SELECT 'Job not found for this application.'::varchar, 40401;
+        RETURN;
+    END IF;
+
+    IF p_outcome_code IS NULL OR NOT EXISTS (SELECT 1 FROM reference_outcome ro WHERE ro.code = p_outcome_code AND ro.active) THEN
+        RETURN QUERY SELECT 'Invalid reference outcome.'::varchar, 40001;
+        RETURN;
+    END IF;
+
+    IF p_verified_rating_code IS NOT NULL AND p_outcome_code <> 'C' THEN
+        RETURN QUERY SELECT 'Verified rating is only allowed when reference was contacted.'::varchar, 40001;
+        RETURN;
+    END IF;
+
+    IF p_verified_rating_code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM supervisor_rating sr WHERE sr.code = p_verified_rating_code AND sr.active) THEN
+        RETURN QUERY SELECT 'Invalid supervisor rating code.'::varchar, 40001;
+        RETURN;
+    END IF;
+
+    INSERT INTO reference_check (job_id, outcome_code, contacted_at, verified_rating_code,
+                                 verified_position, verified_dates_match, notes, created_by)
+    VALUES (p_job_id, p_outcome_code, p_contacted_at, p_verified_rating_code,
+            p_verified_position, p_verified_dates_match, p_notes, p_actor_id)
+    ON CONFLICT (job_id) DO UPDATE
+        SET outcome_code         = EXCLUDED.outcome_code,
+            contacted_at         = EXCLUDED.contacted_at,
+            verified_rating_code = EXCLUDED.verified_rating_code,
+            verified_position    = EXCLUDED.verified_position,
+            verified_dates_match = EXCLUDED.verified_dates_match,
+            notes                = EXCLUDED.notes,
+            updated_at           = now(),
+            updated_by           = p_actor_id;
+
+    RETURN QUERY SELECT 'Reference check saved.'::varchar, NULL::integer;
+END;
+$$;
+
 -- ---------------------------------------------------------------- scores
 -- Upsert per competency rather than wipe-and-refill: replacing the whole set would delete rows
 -- the new payload keeps and trip the composite foreign key mid-statement, and it makes a

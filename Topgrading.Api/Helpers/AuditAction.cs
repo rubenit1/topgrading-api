@@ -48,6 +48,7 @@ public static class AuditAction
     public const string ApplicationStatusChanged = "APPLICATION_STATUS_CHANGED";
     public const string FormSubmitted          = "FORM_SUBMITTED";
     public const string InterviewSaved         = "INTERVIEW_SAVED";
+    public const string ReferenceCheckSaved    = "REFERENCE_CHECK_SAVED";
     public const string ScoresSaved            = "SCORES_SAVED";
     public const string AnswersSaved           = "ANSWERS_SAVED";
     public const string CultureAnswersSaved    = "CULTURE_ANSWERS_SAVED";
