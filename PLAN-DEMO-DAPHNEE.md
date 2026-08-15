@@ -124,16 +124,16 @@ mostrándola. Formato en quetzales con separador de miles, como el resto de los 
 Pedida por Daphnee (`9:21:02`–`9:21:33`): la sube el candidato al llenar el formulario, es
 **obligatoria**, y se ve en el Snapshot.
 
-**Antes de implementarla hay tres decisiones que no son técnicas** y conviene que queden por escrito:
+**Decidido: se implementa.** El usuario planteó los reparos y resolvió seguir adelante. Quedan
+anotados por si más adelante se quiere revisar, no como bloqueo: una foto obligatoria añade fricción
+en un formulario que se llena desde el teléfono y donde el abandono significa que no hay proceso;
+una foto en un documento de selección puede introducir sesgo en una decisión de contratación; y es
+un dato personal sensible.
 
-1. Una foto obligatoria añade fricción en un formulario que se llena desde el teléfono, y ahí el
-   abandono significa que no hay proceso.
-2. Una foto en un documento de selección **introduce sesgo** —edad, etnia, género— en una decisión
-   de contratación, y ese documento sale a un tercero.
-3. Es un dato personal sensible: exige consentimiento explícito, decidir dónde se almacena, y cómo
-   se borra.
+Lo único pendiente de confirmar es si queda **obligatoria u opcional** — está preguntado a Daphnee.
+Construilo de modo que cambiar eso sea una línea, no un rediseño.
 
-**No lo implementes hasta que el usuario confirme las tres.** Si se confirma:
+Requisitos técnicos, que no son opcionales:
 
 - Almacenamiento fuera de la base: la foto no va como `bytea` en una fila que se lee en cada
   listado. Blob storage con URL firmada de vida corta.
