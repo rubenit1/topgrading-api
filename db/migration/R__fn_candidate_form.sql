@@ -495,3 +495,39 @@ BEGIN
     RETURN QUERY SELECT 'Form submitted.'::varchar, NULL::integer;
 END;
 $$;
+
+-- ---------------------------------------------------------------- salary expectation
+CREATE OR REPLACE FUNCTION fn_form_save_salary_expectation(
+    p_application_id     integer,
+    p_candidate_id       integer,
+    p_salary_expectation numeric
+)
+RETURNS TABLE (message varchar, code integer)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_app  integer;
+    v_code integer;
+BEGIN
+    SELECT g.application_id, g.code INTO v_app, v_code
+      FROM fn_form_writable_application(p_application_id, p_candidate_id) g;
+
+    IF v_app IS NULL THEN
+        RETURN QUERY SELECT 'Cannot write to that application.'::varchar, COALESCE(v_code, 40401);
+        RETURN;
+    END IF;
+
+    IF p_salary_expectation IS NOT NULL AND p_salary_expectation < 0 THEN
+        RETURN QUERY SELECT 'Salary expectation cannot be negative.'::varchar, 40001;
+        RETURN;
+    END IF;
+
+    UPDATE application
+       SET salary_expectation = p_salary_expectation,
+           updated_at         = now()
+     WHERE id = p_application_id;
+
+    RETURN QUERY SELECT 'Salary expectation saved.'::varchar, NULL::integer;
+END;
+$$;
+

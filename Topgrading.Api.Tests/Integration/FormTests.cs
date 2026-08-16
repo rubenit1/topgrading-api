@@ -17,6 +17,7 @@ public sealed class FormTests : IntegrationTest
     [InlineData("GET",    "/api/form/1")]
     [InlineData("PUT",    "/api/form/1/education")]
     [InlineData("PUT",    "/api/form/1/jobs/1")]
+    [InlineData("PUT",    "/api/form/1/salary-expectation")]
     [InlineData("POST",   "/api/form/1/consent")]
     [InlineData("POST",   "/api/form/1/submit")]
     [InlineData("DELETE", "/api/form/1/jobs/1")]
@@ -48,6 +49,7 @@ public sealed class FormTests : IntegrationTest
     [InlineData("PUT",    "jobs/1")]
     [InlineData("DELETE", "jobs/1")]
     [InlineData("PUT",    "education")]
+    [InlineData("PUT",    "salary-expectation")]
     [InlineData("POST",   "consent")]
     [InlineData("POST",   "submit")]
     public async Task No_write_route_touches_another_candidates_application(string method, string path)
@@ -637,6 +639,57 @@ public sealed class FormTests : IntegrationTest
 
 
 
+    [Fact]
+    public async Task Candidate_can_save_and_retrieve_salary_expectation()
+    {
+        var (candidate, applicationId, _) = await SeedCandidateAsync();
+
+        var saveResponse = await candidate.PutAsJsonAsync(
+            $"/api/form/{applicationId}/salary-expectation",
+            new { salaryExpectation = 18500.00m });
+        Assert.Equal(HttpStatusCode.OK, saveResponse.StatusCode);
+
+        var review = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(review);
+        Assert.Equal(18500.00m, review.SalaryExpectation);
+
+        var stored = await QuerySingleAsync<decimal?>(
+            "SELECT salary_expectation FROM application WHERE id = @applicationId",
+            new { applicationId });
+        Assert.Equal(18500.00m, stored);
+    }
+
+    [Fact]
+    public async Task Candidate_can_clear_salary_expectation_with_null()
+    {
+        var (candidate, applicationId, _) = await SeedCandidateAsync();
+
+        await candidate.PutAsJsonAsync(
+            $"/api/form/{applicationId}/salary-expectation",
+            new { salaryExpectation = 18500.00m });
+
+        var clearResponse = await candidate.PutAsJsonAsync(
+            $"/api/form/{applicationId}/salary-expectation",
+            new { salaryExpectation = (decimal?)null });
+        Assert.Equal(HttpStatusCode.OK, clearResponse.StatusCode);
+
+        var review = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(review);
+        Assert.Null(review.SalaryExpectation);
+    }
+
+    [Fact]
+    public async Task Negative_salary_expectation_is_rejected()
+    {
+        var (candidate, applicationId, _) = await SeedCandidateAsync();
+
+        var response = await candidate.PutAsJsonAsync(
+            $"/api/form/{applicationId}/salary-expectation",
+            new { salaryExpectation = -500m });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     private sealed record SaveJobBody(
         string CompanyName, string PositionName, DateOnly StartDate, DateOnly? EndDate,
         decimal MonthlySalary, string LeavingReasonCode, string SupervisorRatingCode,
@@ -647,7 +700,8 @@ public sealed class FormTests : IntegrationTest
                                         bool Required, string? Institution);
     private sealed record JobBody(int Id, short SortOrder, string CompanyName);
     private sealed record ReviewBody(EducationBody[] Education, JobBody[] Jobs,
-                                     bool ConsentGiven, string[] Blockers, bool CanSubmit);
+                                     decimal? SalaryExpectation, bool ConsentGiven,
+                                     string[] Blockers, bool CanSubmit);
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent);
     private sealed record CreatedBody(int Id, string Message);
 }

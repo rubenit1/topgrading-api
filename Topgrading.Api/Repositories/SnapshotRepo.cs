@@ -42,7 +42,8 @@ public sealed class SnapshotRepo
             CompetencyAverage = row.CompetencyAverage,
             ExamScore         = row.ExamScore,
             DecisionReason    = row.DecisionReason,
-            DecidedAt         = row.DecidedAt
+            DecidedAt         = row.DecidedAt,
+            SalaryExpectation = row.SalaryExpectation
         }, null);
     }
 
@@ -75,6 +76,7 @@ public sealed class SnapshotRepo
         public short?    ExamScore         { get; init; }
         public string?   DecisionReason    { get; init; }
         public DateTime? DecidedAt         { get; init; }
+        public decimal?  SalaryExpectation { get; init; }
         public int?      Code              { get; init; }
     }
 }

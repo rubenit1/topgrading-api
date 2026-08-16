@@ -13,6 +13,8 @@
 -- One row always: either the header with code NULL, or NULLs with the reason it cannot be drawn.
 -- The Snapshot needs the submitted form; before that the history is still being edited and a
 -- chart drawn from it would contradict itself between one refresh and the next.
+DROP FUNCTION IF EXISTS fn_snapshot_header(integer);
+
 CREATE OR REPLACE FUNCTION fn_snapshot_header(p_application_id integer)
 RETURNS TABLE (
     application_id     integer,
@@ -28,6 +30,7 @@ RETURNS TABLE (
     exam_score         smallint,
     decision_reason    text,
     decided_at         timestamptz,
+    salary_expectation numeric,
     code               integer
 )
 LANGUAGE plpgsql
@@ -43,7 +46,7 @@ BEGIN
         RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
                             NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar,
                             NULL::timestamptz, NULL::numeric, NULL::smallint, NULL::text,
-                            NULL::timestamptz, 40401;
+                            NULL::timestamptz, NULL::numeric, 40401;
         RETURN;
     END IF;
 
@@ -51,7 +54,7 @@ BEGIN
         RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
                             NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar,
                             NULL::timestamptz, NULL::numeric, NULL::smallint, NULL::text,
-                            NULL::timestamptz, 40903;
+                            NULL::timestamptz, NULL::numeric, 40903;
         RETURN;
     END IF;
 
@@ -62,7 +65,7 @@ BEGIN
                st.code, st.name, a.submitted_at,
                (SELECT round(avg(s.score), 2) FROM application_competency_score s
                  WHERE s.application_id = a.id),
-               e.exam_score, e.decision_reason, e.decided_at, NULL::integer
+               e.exam_score, e.decision_reason, e.decided_at, a.salary_expectation, NULL::integer
           FROM application a
           JOIN candidate c ON c.id = a.candidate_id
           JOIN app_user u ON u.id = c.app_user_id

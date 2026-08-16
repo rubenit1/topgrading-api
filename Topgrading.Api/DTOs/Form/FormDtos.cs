@@ -117,15 +117,22 @@ public sealed record SaveJobDto : IValidatableObject
     }
 }
 
+public sealed record SaveSalaryExpectationDto
+{
+    [Range(0.01, 99999999.99)]
+    public decimal? SalaryExpectation { get; init; }
+}
+
 /// <summary>
 /// What the candidate is shown before sending: their own answers plus whatever still blocks
 /// the submission, so nothing is discovered only after pressing the button.
 /// </summary>
 public sealed record FormReviewDto
 {
-    public IReadOnlyList<FormEducationDto> Education   { get; init; } = [];
-    public IReadOnlyList<FormJobDto>       Jobs        { get; init; } = [];
-    public bool                            ConsentGiven { get; init; }
-    public IReadOnlyList<string>           Blockers    { get; init; } = [];
-    public bool                            CanSubmit   => Blockers.Count == 0;
+    public IReadOnlyList<FormEducationDto> Education         { get; init; } = [];
+    public IReadOnlyList<FormJobDto>       Jobs              { get; init; } = [];
+    public decimal?                        SalaryExpectation { get; init; }
+    public bool                            ConsentGiven      { get; init; }
+    public IReadOnlyList<string>           Blockers          { get; init; } = [];
+    public bool                            CanSubmit         => Blockers.Count == 0;
 }

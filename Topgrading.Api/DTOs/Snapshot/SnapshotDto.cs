@@ -42,6 +42,7 @@ public sealed record SnapshotHeaderDto
     public short?    ExamScore         { get; init; }
     public string?   DecisionReason    { get; init; }
     public DateTime? DecidedAt         { get; init; }
+    public decimal?  SalaryExpectation { get; init; }
 }
 
 /// <summary>Horizontal axis: years, from the first job to the day of generation.</summary>

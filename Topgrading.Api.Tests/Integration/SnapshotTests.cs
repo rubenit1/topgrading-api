@@ -272,12 +272,26 @@ public sealed class SnapshotTests : IntegrationTest
         return applicationId;
     }
 
+    [Fact]
+    public async Task Snapshot_header_carries_salary_expectation()
+    {
+        var (staff, applicationId) = await SeedAsync();
+        await ExecuteAsync(
+            "UPDATE application SET salary_expectation = 18500.00 WHERE id = @applicationId",
+            new { applicationId });
+
+        var snapshot = await staff.GetFromJsonAsync<SnapshotBody>($"/api/snapshot/{applicationId}");
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(18500.00m, snapshot.Header.SalaryExpectation);
+    }
+
     private sealed record SnapshotBody(
         HeaderBody Header, DateOnly GeneratedOn, TimelineBody Timeline, SalaryBody Salary,
         CompanyBody[] Companies, BlockBody[] Blocks, GapBody[] Gaps, FlagBody[] Flags);
 
     private sealed record HeaderBody(int ApplicationId, string CandidateName, string ClientName,
-                                     string PositionName, string StatusCode);
+                                     string PositionName, string StatusCode, decimal? SalaryExpectation);
     private sealed record TimelineBody(DateOnly From, DateOnly To, int[] Years);
     private sealed record SalaryBody(decimal Min, decimal Max, decimal Step, decimal[] Ticks);
     private sealed record CompanyBody(string Letter, string Name);

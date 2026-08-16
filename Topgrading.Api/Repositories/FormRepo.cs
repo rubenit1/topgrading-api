@@ -131,6 +131,24 @@ public sealed class FormRepo
             new { applicationId, candidateId, sortOrder }))!;
     }
 
+    public async Task<ProcMsg> SaveSalaryExpectationAsync(
+        int applicationId, int candidateId, decimal? salaryExpectation)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
+            "SELECT * FROM fn_form_save_salary_expectation(@applicationId, @candidateId, @salaryExpectation)",
+            new { applicationId, candidateId, salaryExpectation }))!;
+    }
+
+    public async Task<decimal?> SalaryExpectationAsync(int applicationId, int candidateId)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<decimal?>(
+            @"SELECT salary_expectation FROM application
+               WHERE id = @applicationId AND candidate_id = @candidateId AND active",
+            new { applicationId, candidateId });
+    }
+
     public async Task<ProcMsg> AcceptConsentAsync(int applicationId, int candidateId)
     {
         using var conn = Open();

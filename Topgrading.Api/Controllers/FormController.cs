@@ -51,10 +51,11 @@ public sealed class FormController : ApiControllerBase
 
         return Ok(new FormReviewDto
         {
-            Education    = await _repo.EducationAsync(applicationId, candidateId),
-            Jobs         = await _repo.JobsAsync(applicationId, candidateId),
-            ConsentGiven = await _repo.ConsentGivenAsync(applicationId, candidateId),
-            Blockers     = await _repo.BlockersAsync(applicationId, candidateId)
+            Education         = await _repo.EducationAsync(applicationId, candidateId),
+            Jobs              = await _repo.JobsAsync(applicationId, candidateId),
+            SalaryExpectation = await _repo.SalaryExpectationAsync(applicationId, candidateId),
+            ConsentGiven      = await _repo.ConsentGivenAsync(applicationId, candidateId),
+            Blockers          = await _repo.BlockersAsync(applicationId, candidateId)
         });
     }
 
@@ -90,6 +91,12 @@ public sealed class FormController : ApiControllerBase
     public async Task<IActionResult> DeleteJob(int applicationId, short sortOrder)
         => await WriteAsync(applicationId, (repo, candidateId) =>
                repo.DeleteJobAsync(applicationId, candidateId, sortOrder));
+
+    [HttpPut("{applicationId:int}/salary-expectation")]
+    public async Task<IActionResult> SaveSalaryExpectation(
+        int applicationId, [FromBody] SaveSalaryExpectationDto dto)
+        => await WriteAsync(applicationId, (repo, candidateId) =>
+               repo.SaveSalaryExpectationAsync(applicationId, candidateId, dto.SalaryExpectation));
 
     [HttpPost("{applicationId:int}/consent")]
     public async Task<IActionResult> AcceptConsent(int applicationId)
