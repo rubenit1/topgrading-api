@@ -67,24 +67,51 @@ Comprobalo rompiendo: dejá `EnrolRow` en `CreateAsync` y confirmá que el test 
 
 ---
 
-## B-2 · El correo de invitación no llegó
+## B-2 · El correo de invitación no llegó — RESUELTO: era B-1
 
-En la demo no llegó a `rubperz145@gmail.com` ni a `estuardo12ps@gmail.com`, **ni al spam** (`9:06:38`).
-A Daphnee sí le había llegado rápido. En la llamada se dijo *"variable, metí mal aquí con este"*.
+**Investigado en producción el 15/08/2026. No es un problema de correo. Es el mismo B-1.**
 
-**No lo diagnostiqué**: el servicio SMTP está configurado con secreto en App Service y el envío hoy
-funciona localmente. Antes de tocar código:
+La evidencia, de la base de producción:
 
-1. Revisar los registros de la API en producción y buscar
-   `Failed to send initial candidate credentials email` — el `catch` de `CandidateController.Create`
-   lo registra como *warning*, así que el correo pudo fallar en silencio mientras el endpoint
-   respondía bien. **Ese log es la primera parada.**
-2. Confirmar si el fallo era consecuencia de B-1: si la excepción cortaba antes del envío en algunos
-   caminos.
-3. Sólo si sigue: revisar SPF y DKIM del dominio remitente, y si Google está rechazando por
-   reputación.
+| Hora (14/08) | `credential_delivery` | `audit_event` |
+|---|---|---|
+| 02:26:26 | id 3, `app_user` 7 | **ninguno** |
+| 02:27:57 | id 4 | `CREDENTIALS_RESENT` |
+| 02:28:50 | id 5 | `CREDENTIALS_RESENT` |
 
-**Reportá qué encontraste antes de cambiar nada.** Puede que ya esté resuelto.
+**No existe ni un solo `CANDIDATE_CREATED` en toda la auditoría de producción.** A las 02:26:26 la
+función SQL confirmó su transacción —candidato, cuenta y fila de entrega— y Dapper reventó al
+materializar. El `await _email.SendCandidateCredentialsAsync(...)` de `CandidateController.Create`
+está **después** de esa línea, igual que la escritura de auditoría: ninguno de los dos llegó a
+ejecutarse. A las 02:26:29 y 02:26:34 la auditoría registra la búsqueda y la vista del candidato 3,
+que es exactamente el *"al regresar estaba creado"* reportado.
+
+Descartado todo lo demás, con verificación:
+
+- **Configuración SMTP**: correcta y presente desde el 13/08 04:18, veintidós horas antes de los
+  intentos. Gmail Workspace, `smtp.gmail.com:587`, contraseña de aplicación de 16 caracteres.
+- **Entregabilidad del dominio**: `assertiveselectiongt.com` tiene MX a Google, SPF
+  `include:_spf.google.com`, DKIM publicado en el selector `google` y DMARC en `p=quarantine`. Un
+  correo de esa cuenta sale alineado en SPF y DKIM. El dominio no es el problema.
+- **Firmas de las funciones en producción**: `fn_candidate_enrol` devuelve 6 columnas y
+  `fn_candidate_create` devuelve 5. Por eso el mismo `EnrolRow` funcionaba en el enrolamiento —el
+  camino por el que a Daphnee sí le llegó el correo— y fallaba en la creación.
+
+**Dos defectos reales que esto sí destapa, y que hay que arreglar:**
+
+1. **`credential_delivery` no registra entregas, registra intenciones.** La fila se escribe dentro
+   de la función SQL, antes de que el controlador intente enviar. Una fila ahí no prueba que el
+   correo saliera: las tres del 14/08 existen y al menos una corresponde a un envío que nunca
+   ocurrió. O la tabla se escribe después del envío, o gana una columna de resultado. Como está, el
+   nombre miente.
+2. **La excepción de envío se traga como `LogWarning`** y los registros de App Service no retienen
+   nada: al buscarlos quedaban dos líneas de aplicación en total. Un fallo de correo hoy es
+   invisible. Necesita quedar en `credential_delivery` con su error, no sólo en un log que se pierde.
+
+**Limpieza hecha en producción (15/08)**: el candidato 3 / `app_user` 7 con DPI `3003541690101` y
+correo `estuardo12ps@gmail.com` bloqueaba cualquier reintento con `40901`. Borrado en transacción
+junto con su postulación vacía y sus tres filas de entrega — no tenía formulario, trabajos,
+respuestas ni auditoría propia. Verificado a cero.
 
 ---
 
@@ -133,35 +160,139 @@ un dato personal sensible.
 Lo único pendiente de confirmar es si queda **obligatoria u opcional** — está preguntado a Daphnee.
 Construilo de modo que cambiar eso sea una línea, no un rediseño.
 
+**Almacenamiento: local, decidido por el usuario.** No se contrata Blob Storage por ahora. La foto se
+guarda en disco del App Service, bajo el directorio persistente (`/home/...`, que es el único que
+sobrevive a un reinicio — `/tmp` no), y la base guarda **la ruta relativa y nada más**. La foto no va
+como `bytea`: una columna binaria en `candidate` se lee entera en cada listado que traiga esa fila.
+
+Esto trae una consecuencia que hay que dejar escrita y no descubrir después: **el disco del App
+Service no es un respaldo**. Si el plan se escala, se recrea o se cambia de región, las fotos se
+pierden. Es aceptable para el piloto y se anota como deuda; el día que se migre a Blob Storage, lo
+único que debe cambiar es la implementación de la interfaz de almacenamiento. **Por eso el acceso al
+archivo va detrás de una interfaz** (`IPhotoStorage` o equivalente) con una implementación local hoy,
+no con llamadas a `File.*` repartidas por el código.
+
 Requisitos técnicos, que no son opcionales:
 
-- Almacenamiento fuera de la base: la foto no va como `bytea` en una fila que se lee en cada
-  listado. Blob storage con URL firmada de vida corta.
-- Límite de tamaño y de tipo (`image/jpeg`, `image/png`), y recorte a un tamaño fijo en el servidor.
-  Un archivo de 8 MB desde un teléfono es lo normal, no la excepción.
+- **La foto no se sirve como archivo estático.** Es un dato personal de un candidato: se entrega por
+  un endpoint autenticado que verifica que quien pide sea el propio candidato o personal, con la
+  misma precedencia de errores del proyecto (ajeno → 404). Una carpeta pública indexable con fotos de
+  candidatos es una filtración, no una optimización.
+- El nombre del archivo lo genera el servidor (un GUID), nunca el cliente. Un nombre de archivo que
+  llega del navegador es la vía clásica de escritura fuera del directorio previsto.
+- Límite de tamaño y de tipo (`image/jpeg`, `image/png`), validando **el contenido real**, no la
+  extensión ni el `Content-Type` que manda el cliente. Recorte a un tamaño fijo en el servidor: un
+  archivo de 8 MB desde un teléfono es lo normal, no la excepción.
 - El consentimiento de la foto va junto al resto, en `ConsentStep`, con su razón: *"para que la
   reclutadora lo reconozca"*.
+- Borrar al candidato debe borrar su foto. Un archivo huérfano con la cara de alguien que pidió que
+  lo borraran es el problema legal que la funcionalidad entera arrastra.
 
 ---
 
 ## F-3 · Términos y condiciones
 
-Pedido por el usuario, sin más detalle en la transcripción. **Necesita definición antes de
-planificarse**, y son tres preguntas:
+**Decidido: texto genérico propio, con referencia a Guatemala.** No se espera a un abogado para
+construir la funcionalidad.
 
-1. **¿Quién los acepta?** ¿Sólo el candidato, o también el personal al crear su cuenta?
-2. **¿Dónde?** El candidato ya acepta un consentimiento de datos en `ConsentStep`
-   (`consent_accepted_at` en `application`). ¿Los términos son otra cosa, o se suman a esa pantalla?
-3. **¿Quién redacta el texto?** No lo escribe quien implementa. Es un documento legal y lo provee
-   Assertive.
+**Aviso que hay que tomar en serio, no una fórmula**: lo que sigue es un borrador razonable escrito
+por un ingeniero, no asesoría legal. Sirve para el piloto. Antes de usarlo con clientes que paguen,
+que lo revise un abogado guatemalteco. Que el texto viva versionado es justamente lo que hace barato
+reemplazarlo ese día.
 
-Lo que sí se puede afirmar del diseño: si son términos con valor legal, hay que guardar **qué
-versión** se aceptó y **cuándo**, no un booleano. Un `terms_version` más su fecha. Un "aceptó: sí"
-no sirve el día que el texto cambie.
+**Marco de referencia.** Guatemala no tiene una ley general de protección de datos personales
+equivalente al RGPD. Lo aplicable es el derecho constitucional de acceso a los datos propios y su
+corrección (Constitución, artículo 31), y la Ley de Acceso a la Información Pública (Decreto
+57-2008), que define *datos personales* y *datos sensibles* y exige **consentimiento expreso del
+titular** para difundirlos o transferirlos. De ahí salen las tres obligaciones que el texto debe
+cumplir: decir qué datos se recogen, para qué, y a quién se entregan; pedir consentimiento explícito
+para entregarlos a la empresa contratante; y dar una vía real para consultarlos, corregirlos y
+pedir su eliminación.
+
+### Modelo de datos
+
+Un booleano no sirve. Hay que poder responder *"¿qué aceptó exactamente esta persona, y cuándo?"*
+un año después, cuando el texto ya cambió dos veces.
+
+- Tabla `terms_version` — el catálogo de textos: `id`, `version` (única), `body text`,
+  `published_at timestamptz`, `active`. **Una versión publicada nunca se edita**, misma regla que
+  una migración aplicada: si el texto cambia, es una versión nueva.
+- En `application`: `terms_version_id` más `terms_accepted_at timestamptz`. Va en la postulación, no
+  en `candidate`, por la misma razón que la pretensión salarial: se acepta por proceso, y entre un
+  proceso y el siguiente el texto pudo cambiar.
+- Se acepta junto al consentimiento de datos que ya existe en `ConsentStep`, en la misma pantalla y
+  con casillas separadas: son dos cosas distintas y consentir una no es consentir la otra. **Ninguna
+  casilla viene marcada de fábrica** — un consentimiento premarcado no es consentimiento.
+- El texto se muestra completo y desplazable en la pantalla, no detrás de un enlace que nadie abre.
+
+### Alcance
+
+Los acepta **el candidato**. El personal de Assertive no: su relación es un contrato laboral o de
+servicios, no un consentimiento de tratamiento de datos, y mezclar las dos cosas confunde ambas.
+
+### Borrador del texto
+
+Va como `V0xx__terms_version_seed.sql`, versión `1.0`. Redactado en segunda persona, sin jerga:
+
+> **Términos, condiciones y aviso de privacidad**
+>
+> **Quiénes somos.** Assertive Selection presta servicios de reclutamiento y selección de personal en
+> Guatemala. Esta plataforma es la herramienta con la que gestionamos tu participación en un proceso
+> de selección.
+>
+> **Qué información recogemos.** Tus datos de identificación y contacto, tu historial académico y
+> laboral, tus expectativas salariales, tus respuestas a las preguntas del formulario y, si decidís
+> proporcionarla, tu fotografía. También registramos cuándo entrás a la plataforma y qué acciones
+> realizás, para poder resolver problemas y detectar usos indebidos.
+>
+> **Para qué la usamos.** Únicamente para evaluar tu candidatura y presentarte ante la empresa que
+> nos contrató para cubrir la vacante. No vendemos tu información, no la usamos para publicidad y no
+> la compartimos con terceros distintos de esa empresa.
+>
+> **Con quién la compartimos.** Con la empresa contratante para la vacante a la que aplicás, en forma
+> de un informe de candidatura. Tu documento de identificación no forma parte de ese informe. Si
+> aplicás a otra vacante, tu información se comparte con esa otra empresa y no antes.
+>
+> **Verificación de referencias.** Como parte del proceso podemos contactar a las personas que
+> indicaste como referencias o a tus empleadores anteriores para confirmar la información que nos
+> diste. Al aceptar estos términos nos autorizás a hacerlo.
+>
+> **Cuánto tiempo la conservamos.** Mientras dure el proceso de selección y hasta [PLAZO] después de
+> que concluya, para poder considerarte en futuras vacantes. Podés pedirnos que la eliminemos antes.
+>
+> **Tus derechos.** Podés pedirnos en cualquier momento que te mostremos la información que tenemos
+> sobre vos, que corrijamos lo que esté equivocado o que la eliminemos, escribiendo a [CORREO DE
+> CONTACTO]. Responderemos dentro de [PLAZO] días hábiles. Eliminar tu información implica retirarte
+> de los procesos en curso.
+>
+> **Tu responsabilidad.** La información que proporcionás debe ser verdadera. Los datos falsos son
+> causa de exclusión del proceso y, si ya te contrataron, pueden tener consecuencias con tu empleador.
+>
+> **Tus credenciales.** El usuario y la contraseña que te enviamos son personales. No los compartás.
+> Si creés que alguien más tiene acceso a tu cuenta, avisanos.
+>
+> **Cambios.** Si actualizamos estos términos, te pediremos que aceptés la versión nueva la próxima
+> vez que ingresés. La versión que aceptaste queda registrada con su fecha.
+>
+> **Ley aplicable.** Estos términos se rigen por las leyes de la República de Guatemala.
+
+Los corchetes son los cuatro huecos que sólo Assertive puede llenar: el plazo de conservación, el
+correo de contacto, el plazo de respuesta y la razón social exacta. **Que queden como corchetes en el
+código es correcto** — un valor inventado ahí es peor que un hueco visible.
+
+### Criterio de aceptación
+
+Un test que compruebe que una postulación no puede enviarse sin `terms_version_id` y
+`terms_accepted_at`; otro que compruebe que publicar una versión nueva **no altera** lo que aceptaron
+las postulaciones anteriores; y uno que verifique que el informe que se entrega al cliente no incluye
+el documento de identificación, que es lo que el propio texto promete.
 
 ---
 
-## C-2 · Catálogo de puestos
+## C-2 · Catálogo de puestos — PENDIENTE, NO CONSTRUIR TODAVÍA
+
+**Bloqueado por decisión del usuario (15/08).** Espera la lista de puestos de Daphnee. Lo que sigue
+queda como análisis para cuando llegue; nadie lo implementa antes.
 
 Hoy `position_name` es texto libre `varchar(200)` en `vacancy` y en `job`. Por eso
 *"Gerente de Operaciones"* y *"Gerente de operaciones"* son dos cosas distintas y los reportes no
@@ -177,7 +308,10 @@ nombres actuales a filas del catálogo es lo razonable, pero es decisión del us
 
 ---
 
-## C-3 · Catálogo de preguntas, y su PDF aparte
+## C-3 · Catálogo de preguntas, y su PDF aparte — PENDIENTE, NO CONSTRUIR TODAVÍA
+
+**Bloqueado por decisión del usuario (15/08).** Espera el catálogo de preguntas de Daphnee, y con él
+la respuesta a la ambigüedad de abajo. Lo que sigue queda como análisis.
 
 Dos cosas distintas que en la demo se hablaron juntas.
 
