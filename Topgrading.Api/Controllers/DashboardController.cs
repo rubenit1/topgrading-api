@@ -17,6 +17,7 @@ namespace Topgrading.Api.Controllers;
 public sealed class DashboardController : ApiControllerBase
 {
     private readonly DashboardRepo _repo;
+    private readonly int _staleThresholdDays;
 
     /// <summary>
     /// Far beyond any real list, and short of the overflow: `int.MaxValue` multiplied by the page
@@ -25,11 +26,18 @@ public sealed class DashboardController : ApiControllerBase
     /// </summary>
     private const int MaxPage = 100_000;
 
-    public DashboardController(DashboardRepo repo) => _repo = repo;
+    public DashboardController(DashboardRepo repo, IConfiguration config)
+    {
+        _repo = repo;
+        _staleThresholdDays = config.GetValue("Dashboard:StaleThresholdDays", 3);
+    }
 
     [HttpGet]
     public async Task<ActionResult<DashboardIndicatorsDto>> Indicators([FromQuery] int? recruiterId)
-        => Ok(await _repo.IndicatorsAsync(recruiterId));
+    {
+        var indicators = await _repo.IndicatorsAsync(recruiterId);
+        return Ok(indicators with { StaleThresholdDays = _staleThresholdDays });
+    }
 
     [HttpGet("pipeline")]
     public async Task<ActionResult<IEnumerable<PipelineStageDto>>> Pipeline([FromQuery] int? recruiterId)
@@ -42,3 +50,4 @@ public sealed class DashboardController : ApiControllerBase
         [FromQuery] int? recruiterId = null)
         => Ok(await _repo.FlaggedAsync(page, pageSize, recruiterId));
 }
+

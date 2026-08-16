@@ -166,6 +166,15 @@ public sealed class DashboardTests : IntegrationTest
         Assert.Equal(0, invited2);
     }
 
+    [Fact]
+    public async Task Dashboard_indicators_include_stale_threshold_days()
+    {
+        var staff = await StaffClientAsync();
+        var indicators = await staff.GetFromJsonAsync<IndicatorsBody>("/api/dashboard");
+        Assert.NotNull(indicators);
+        Assert.Equal(3, indicators.StaleThresholdDays);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private async Task<int> SeedApplicationAsync(HttpClient staff, bool submitted)
@@ -178,7 +187,7 @@ public sealed class DashboardTests : IntegrationTest
 
     private sealed record IndicatorsBody(
         long OpenVacancies, long ActiveApplications, long AwaitingForm, long AwaitingEvaluation,
-        long Flagged, long DecidedLast30Days);
+        long Flagged, long DecidedLast30Days, int StaleThresholdDays);
 
     private sealed record StageBody(string StatusCode, string StatusName, short SortOrder,
                                     long ApplicationCount);

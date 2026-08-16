@@ -14,6 +14,11 @@ public sealed record DashboardIndicatorsDto
     public long AwaitingEvaluation { get; init; }
     public long Flagged            { get; init; }
     public long DecidedLast30Days  { get; init; }
+    /// <summary>
+    /// After how many days without a response a candidate is considered stale.
+    /// Injected from configuration so the frontend does not hardcode a threshold.
+    /// </summary>
+    public int  StaleThresholdDays { get; init; }
 }
 
 /// <summary>One workflow state and how many processes sit in it. Empty states are included.</summary>
