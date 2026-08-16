@@ -18,6 +18,7 @@ DROP FUNCTION IF EXISTS fn_snapshot_header(integer);
 CREATE OR REPLACE FUNCTION fn_snapshot_header(p_application_id integer)
 RETURNS TABLE (
     application_id     integer,
+    candidate_id       integer,
     vacancy_id         integer,
     client_id          integer,
     candidate_name     varchar,
@@ -31,6 +32,7 @@ RETURNS TABLE (
     decision_reason    text,
     decided_at         timestamptz,
     salary_expectation numeric,
+    has_photo          boolean,
     code               integer
 )
 LANGUAGE plpgsql
@@ -43,29 +45,31 @@ BEGIN
       FROM application a WHERE a.id = p_application_id AND a.active;
 
     IF NOT COALESCE(v_exists, false) THEN
-        RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
+        RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
                             NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar,
                             NULL::timestamptz, NULL::numeric, NULL::smallint, NULL::text,
-                            NULL::timestamptz, NULL::numeric, 40401;
+                            NULL::timestamptz, NULL::numeric, NULL::boolean, 40401;
         RETURN;
     END IF;
 
     IF v_submitted IS NULL THEN
-        RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
+        RETURN QUERY SELECT NULL::integer, NULL::integer, NULL::integer, NULL::integer, NULL::varchar,
                             NULL::varchar, NULL::varchar, NULL::varchar, NULL::varchar,
                             NULL::timestamptz, NULL::numeric, NULL::smallint, NULL::text,
-                            NULL::timestamptz, NULL::numeric, 40903;
+                            NULL::timestamptz, NULL::numeric, NULL::boolean, 40903;
         RETURN;
     END IF;
 
     RETURN QUERY
         -- The DPI is deliberately absent: this header is what gets exported and sent to the
         -- client company, and their identity document is not theirs to receive.
-        SELECT a.id, a.vacancy_id, cl.id, u.full_name, cl.name, v.position_name,
+        SELECT a.id, c.id, a.vacancy_id, cl.id, u.full_name, cl.name, v.position_name,
                st.code, st.name, a.submitted_at,
                (SELECT round(avg(s.score), 2) FROM application_competency_score s
                  WHERE s.application_id = a.id),
-               e.exam_score, e.decision_reason, e.decided_at, a.salary_expectation, NULL::integer
+               e.exam_score, e.decision_reason, e.decided_at, a.salary_expectation,
+               (c.photo_path IS NOT NULL AND c.photo_path <> ''),
+               NULL::integer
           FROM application a
           JOIN candidate c ON c.id = a.candidate_id
           JOIN app_user u ON u.id = c.app_user_id

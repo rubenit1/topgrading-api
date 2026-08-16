@@ -23,10 +23,11 @@ public sealed class CandidateController : ApiControllerBase
     private readonly IConfiguration _config;
     private readonly ILogger<CandidateController> _logger;
     private readonly IEmailService _email;
+    private readonly IPhotoStorage _storage;
 
     public CandidateController(CandidateRepo repo, AuthRepo auth, PasswordService passwords,
                                IConfiguration config, ILogger<CandidateController> logger,
-                               IEmailService email)
+                               IEmailService email, IPhotoStorage storage)
     {
         _repo      = repo;
         _auth      = auth;
@@ -34,6 +35,7 @@ public sealed class CandidateController : ApiControllerBase
         _config    = config;
         _logger    = logger;
         _email     = email;
+        _storage   = storage;
     }
 
     /// <summary>Search by DPI, e-mail or name — the three things a recruiter has at hand.</summary>
@@ -66,6 +68,26 @@ public sealed class CandidateController : ApiControllerBase
             CurrentUserId, AuditAction.CandidateViewed, AuditEntity.Candidate, id, ClientIp);
 
         return Ok(candidate);
+    }
+
+    /// <summary>
+    /// Serves the candidate's portrait photo to authenticated staff.
+    /// </summary>
+    [HttpGet("{id:int}/photo")]
+    public async Task<IActionResult> GetPhoto(int id)
+    {
+        var path = await _repo.GetPhotoPathAsync(id);
+        if (path is null)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var file = await _storage.GetPhotoAsync(path);
+        if (file is null)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CandidatePhotoViewed, AuditEntity.Candidate, id, ClientIp);
+
+        return File(file.Value.Stream, file.Value.ContentType);
     }
 
     /// <summary>

@@ -286,12 +286,30 @@ public sealed class SnapshotTests : IntegrationTest
         Assert.Equal(18500.00m, snapshot.Header.SalaryExpectation);
     }
 
+    [Fact]
+    public async Task Snapshot_header_carries_has_photo()
+    {
+        var (staff, applicationId) = await SeedAsync();
+        var initialSnapshot = await staff.GetFromJsonAsync<SnapshotBody>($"/api/snapshot/{applicationId}");
+        Assert.NotNull(initialSnapshot);
+        Assert.False(initialSnapshot.Header.HasPhoto);
+
+        await ExecuteAsync(
+            @"UPDATE candidate SET photo_path = 'photos/test.jpg'
+               WHERE id = (SELECT candidate_id FROM application WHERE id = @applicationId)",
+            new { applicationId });
+
+        var updatedSnapshot = await staff.GetFromJsonAsync<SnapshotBody>($"/api/snapshot/{applicationId}");
+        Assert.NotNull(updatedSnapshot);
+        Assert.True(updatedSnapshot.Header.HasPhoto);
+    }
+
     private sealed record SnapshotBody(
         HeaderBody Header, DateOnly GeneratedOn, TimelineBody Timeline, SalaryBody Salary,
         CompanyBody[] Companies, BlockBody[] Blocks, GapBody[] Gaps, FlagBody[] Flags);
 
-    private sealed record HeaderBody(int ApplicationId, string CandidateName, string ClientName,
-                                     string PositionName, string StatusCode, decimal? SalaryExpectation);
+    private sealed record HeaderBody(int ApplicationId, int CandidateId, string CandidateName, string ClientName,
+                                     string PositionName, string StatusCode, decimal? SalaryExpectation, bool HasPhoto);
     private sealed record TimelineBody(DateOnly From, DateOnly To, int[] Years);
     private sealed record SalaryBody(decimal Min, decimal Max, decimal Step, decimal[] Ticks);
     private sealed record CompanyBody(string Letter, string Name);

@@ -625,3 +625,33 @@ BEGIN
 END;
 $$;
 
+-- ---------------------------------------------------------------- get candidate photo
+CREATE OR REPLACE FUNCTION fn_candidate_get_photo(
+    p_candidate_id integer
+)
+RETURNS TABLE (photo_path varchar, code integer)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_exists boolean;
+    v_path   varchar;
+BEGIN
+    SELECT true, c.photo_path INTO v_exists, v_path
+      FROM candidate c
+     WHERE c.id = p_candidate_id AND c.active;
+
+    IF NOT COALESCE(v_exists, false) THEN
+        RETURN QUERY SELECT NULL::varchar, 40401;
+        RETURN;
+    END IF;
+
+    IF v_path IS NULL OR v_path = '' THEN
+        RETURN QUERY SELECT NULL::varchar, 40401;
+        RETURN;
+    END IF;
+
+    RETURN QUERY SELECT v_path, NULL::integer;
+END;
+$$;
+
+

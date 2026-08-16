@@ -31,6 +31,7 @@ public sealed class SnapshotRepo
         return (new SnapshotHeaderDto
         {
             ApplicationId     = row.ApplicationId!.Value,
+            CandidateId       = row.CandidateId ?? 0,
             VacancyId         = row.VacancyId ?? 0,
             ClientId          = row.ClientId ?? 0,
             CandidateName     = row.CandidateName ?? string.Empty,
@@ -43,7 +44,8 @@ public sealed class SnapshotRepo
             ExamScore         = row.ExamScore,
             DecisionReason    = row.DecisionReason,
             DecidedAt         = row.DecidedAt,
-            SalaryExpectation = row.SalaryExpectation
+            SalaryExpectation = row.SalaryExpectation,
+            HasPhoto          = row.HasPhoto
         }, null);
     }
 
@@ -64,6 +66,7 @@ public sealed class SnapshotRepo
     private sealed record HeaderRow
     {
         public int?      ApplicationId     { get; init; }
+        public int?      CandidateId       { get; init; }
         public int?      VacancyId         { get; init; }
         public int?      ClientId          { get; init; }
         public string?   CandidateName     { get; init; }
@@ -77,6 +80,7 @@ public sealed class SnapshotRepo
         public string?   DecisionReason    { get; init; }
         public DateTime? DecidedAt         { get; init; }
         public decimal?  SalaryExpectation { get; init; }
+        public bool      HasPhoto          { get; init; }
         public int?      Code              { get; init; }
     }
 }

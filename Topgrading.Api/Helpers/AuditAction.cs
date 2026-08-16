@@ -55,6 +55,9 @@ public static class AuditAction
     public const string ExamSaved              = "EXAM_SAVED";
     public const string CandidateAccepted      = "CANDIDATE_ACCEPTED";
     public const string CandidateRejected      = "CANDIDATE_REJECTED";
+    public const string CandidatePhotoUploaded = "CANDIDATE_PHOTO_UPLOADED";
+    public const string CandidatePhotoDeleted  = "CANDIDATE_PHOTO_DELETED";
+    public const string CandidatePhotoViewed   = "CANDIDATE_PHOTO_VIEWED";
     public const string SnapshotGenerated      = "SNAPSHOT_GENERATED";
 }
 

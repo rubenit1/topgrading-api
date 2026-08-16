@@ -531,3 +531,104 @@ BEGIN
 END;
 $$;
 
+-- ---------------------------------------------------------------- photo
+CREATE OR REPLACE FUNCTION fn_form_save_photo(
+    p_application_id integer,
+    p_candidate_id   integer,
+    p_photo_path     varchar
+)
+RETURNS TABLE (message varchar, code integer, old_photo_path varchar)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_app      integer;
+    v_code     integer;
+    v_old_path varchar;
+BEGIN
+    SELECT g.application_id, g.code INTO v_app, v_code
+      FROM fn_form_writable_application(p_application_id, p_candidate_id) g;
+
+    IF v_app IS NULL THEN
+        RETURN QUERY SELECT 'Cannot write to that application.'::varchar, COALESCE(v_code, 40401), NULL::varchar;
+        RETURN;
+    END IF;
+
+    SELECT c.photo_path INTO v_old_path
+      FROM candidate c
+     WHERE c.id = p_candidate_id AND c.active;
+
+    UPDATE candidate
+       SET photo_path = p_photo_path,
+           updated_at = now()
+     WHERE id = p_candidate_id;
+
+    RETURN QUERY SELECT 'Photo saved.'::varchar, NULL::integer, v_old_path;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_form_delete_photo(
+    p_application_id integer,
+    p_candidate_id   integer
+)
+RETURNS TABLE (message varchar, code integer, old_photo_path varchar)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_app      integer;
+    v_code     integer;
+    v_old_path varchar;
+BEGIN
+    SELECT g.application_id, g.code INTO v_app, v_code
+      FROM fn_form_writable_application(p_application_id, p_candidate_id) g;
+
+    IF v_app IS NULL THEN
+        RETURN QUERY SELECT 'Cannot write to that application.'::varchar, COALESCE(v_code, 40401), NULL::varchar;
+        RETURN;
+    END IF;
+
+    SELECT c.photo_path INTO v_old_path
+      FROM candidate c
+     WHERE c.id = p_candidate_id AND c.active;
+
+    UPDATE candidate
+       SET photo_path = NULL,
+           updated_at = now()
+     WHERE id = p_candidate_id;
+
+    RETURN QUERY SELECT 'Photo deleted.'::varchar, NULL::integer, v_old_path;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_form_get_photo(
+    p_application_id integer,
+    p_candidate_id   integer
+)
+RETURNS TABLE (photo_path varchar, code integer)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_exists boolean;
+    v_path   varchar;
+BEGIN
+    SELECT true, c.photo_path INTO v_exists, v_path
+      FROM application a
+      JOIN candidate c ON c.id = a.candidate_id
+     WHERE a.id = p_application_id
+       AND (p_candidate_id IS NULL OR a.candidate_id = p_candidate_id)
+       AND a.active AND c.active;
+
+    IF NOT COALESCE(v_exists, false) THEN
+        RETURN QUERY SELECT NULL::varchar, 40401;
+        RETURN;
+    END IF;
+
+    IF v_path IS NULL OR v_path = '' THEN
+        RETURN QUERY SELECT NULL::varchar, 40401;
+        RETURN;
+    END IF;
+
+    RETURN QUERY SELECT v_path, NULL::integer;
+END;
+$$;
+
+

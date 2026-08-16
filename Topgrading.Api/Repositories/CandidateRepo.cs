@@ -109,4 +109,12 @@ public sealed class CandidateRepo
             "SELECT * FROM fn_candidate_update_contact(@candidateId, @fullName, @email, @actorId)",
             new { candidateId, fullName, email, actorId }))!;
     }
+
+    public async Task<string?> GetPhotoPathAsync(int candidateId)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<string?>(
+            "SELECT photo_path FROM fn_candidate_get_photo(@candidateId)",
+            new { candidateId });
+    }
 }

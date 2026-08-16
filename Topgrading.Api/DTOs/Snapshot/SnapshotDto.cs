@@ -29,6 +29,7 @@ public sealed record SnapshotDto
 public sealed record SnapshotHeaderDto
 {
     public int       ApplicationId     { get; init; }
+    public int       CandidateId       { get; init; }
     /// <summary>Not for display: what a comparison checks before drawing two people together.</summary>
     public int       VacancyId         { get; init; }
     public int       ClientId          { get; init; }
@@ -43,6 +44,7 @@ public sealed record SnapshotHeaderDto
     public string?   DecisionReason    { get; init; }
     public DateTime? DecidedAt         { get; init; }
     public decimal?  SalaryExpectation { get; init; }
+    public bool      HasPhoto          { get; init; }
 }
 
 /// <summary>Horizontal axis: years, from the first job to the day of generation.</summary>

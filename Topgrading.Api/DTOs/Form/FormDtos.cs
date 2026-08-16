@@ -132,6 +132,7 @@ public sealed record FormReviewDto
     public IReadOnlyList<FormEducationDto> Education         { get; init; } = [];
     public IReadOnlyList<FormJobDto>       Jobs              { get; init; } = [];
     public decimal?                        SalaryExpectation { get; init; }
+    public bool                            HasPhoto          { get; init; }
     public bool                            ConsentGiven      { get; init; }
     public IReadOnlyList<string>           Blockers          { get; init; } = [];
     public bool                            CanSubmit         => Blockers.Count == 0;

@@ -166,6 +166,39 @@ public sealed class FormRepo
             new { applicationId, candidateId });
     }
 
+    public async Task<SavePhotoResultRow> SavePhotoAsync(int applicationId, int candidateId, string photoPath)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<SavePhotoResultRow>(
+            "SELECT * FROM fn_form_save_photo(@applicationId, @candidateId, @photoPath)",
+            new { applicationId, candidateId, photoPath }))!;
+    }
+
+    public async Task<SavePhotoResultRow> DeletePhotoAsync(int applicationId, int candidateId)
+    {
+        using var conn = Open();
+        return (await conn.QueryFirstOrDefaultAsync<SavePhotoResultRow>(
+            "SELECT * FROM fn_form_delete_photo(@applicationId, @candidateId)",
+            new { applicationId, candidateId }))!;
+    }
+
+    public async Task<string?> GetPhotoPathAsync(int applicationId, int? candidateId)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<string?>(
+            "SELECT photo_path FROM fn_form_get_photo(@applicationId, @candidateId)",
+            new { applicationId, candidateId });
+    }
+
+    public async Task<bool> HasPhotoAsync(int candidateId)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<bool>(
+            @"SELECT photo_path IS NOT NULL AND photo_path <> '' FROM candidate
+               WHERE id = @candidateId AND active",
+            new { candidateId });
+    }
+
     private sealed record ReadableRow(int ApplicationId, bool Writable);
 
     /// <summary>
@@ -183,3 +216,6 @@ public sealed class FormRepo
             new { applicationId, candidateId, payload }))!;
     }
 }
+
+public sealed record SavePhotoResultRow(string? Message, int? Code, string? OldPhotoPath);
+

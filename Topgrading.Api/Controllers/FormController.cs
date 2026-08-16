@@ -22,11 +22,13 @@ public sealed class FormController : ApiControllerBase
 {
     private readonly FormRepo _repo;
     private readonly AuthRepo _auth;
+    private readonly IPhotoStorage _storage;
 
-    public FormController(FormRepo repo, AuthRepo auth)
+    public FormController(FormRepo repo, AuthRepo auth, IPhotoStorage storage)
     {
         _repo = repo;
         _auth = auth;
+        _storage = storage;
     }
 
     [HttpGet("applications")]
@@ -54,6 +56,7 @@ public sealed class FormController : ApiControllerBase
             Education         = await _repo.EducationAsync(applicationId, candidateId),
             Jobs              = await _repo.JobsAsync(applicationId, candidateId),
             SalaryExpectation = await _repo.SalaryExpectationAsync(applicationId, candidateId),
+            HasPhoto          = await _repo.HasPhotoAsync(candidateId),
             ConsentGiven      = await _repo.ConsentGivenAsync(applicationId, candidateId),
             Blockers          = await _repo.BlockersAsync(applicationId, candidateId)
         });
@@ -102,6 +105,93 @@ public sealed class FormController : ApiControllerBase
     public async Task<IActionResult> AcceptConsent(int applicationId)
         => await WriteAsync(applicationId, (repo, candidateId) =>
                repo.AcceptConsentAsync(applicationId, candidateId));
+
+    // ---------------------------------------------------------------- photo
+
+    [HttpGet("{applicationId:int}/photo")]
+    public async Task<IActionResult> GetPhoto(int applicationId)
+    {
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var path = await _repo.GetPhotoPathAsync(applicationId, candidateId);
+        if (path is null)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var file = await _storage.GetPhotoAsync(path);
+        if (file is null)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        return File(file.Value.Stream, file.Value.ContentType);
+    }
+
+    [HttpPut("{applicationId:int}/photo")]
+    [RequestSizeLimit(ImageValidator.MaxSizeBytes)]
+    public async Task<IActionResult> UploadPhoto(int applicationId, IFormFile file)
+    {
+        if (file is null || file.Length == 0)
+            return Problem(ErrorCode.InvalidPayload, "No file provided.");
+
+        if (file.Length > ImageValidator.MaxSizeBytes)
+            return Problem(ErrorCode.InvalidPayload, "File exceeds maximum allowed size.");
+
+        using var stream = file.OpenReadStream();
+        var (isValid, _, extension) = ImageValidator.ValidateImage(stream);
+        if (!isValid)
+            return Problem(ErrorCode.InvalidPayload, "Invalid image format. Only JPEG and PNG are accepted.");
+
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var (found, writable) = await _repo.ReadableAsync(applicationId, candidateId);
+        if (!found) return Problem(ErrorCode.NotFound, "Not found");
+        if (!writable) return Problem(ErrorCode.VacancyClosed, "Application is closed or already submitted.");
+
+        stream.Position = 0;
+        var relativePath = await _storage.SavePhotoAsync(stream, extension);
+
+        var result = await _repo.SavePhotoAsync(applicationId, candidateId, relativePath);
+        if (result.Code is { } code)
+        {
+            await _storage.DeletePhotoAsync(relativePath);
+            return Problem(new ProcMsg(result.Message, result.Code));
+        }
+
+        if (!string.IsNullOrEmpty(result.OldPhotoPath))
+        {
+            await _storage.DeletePhotoAsync(result.OldPhotoPath);
+        }
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CandidatePhotoUploaded, AuditEntity.Candidate, candidateId, ClientIp);
+
+        return Ok(new { message = "Photo uploaded successfully." });
+    }
+
+    [HttpDelete("{applicationId:int}/photo")]
+    public async Task<IActionResult> DeletePhoto(int applicationId)
+    {
+        if (await CandidateIdAsync() is not { } candidateId)
+            return Problem(ErrorCode.NotFound, "Not found");
+
+        var (found, writable) = await _repo.ReadableAsync(applicationId, candidateId);
+        if (!found) return Problem(ErrorCode.NotFound, "Not found");
+        if (!writable) return Problem(ErrorCode.VacancyClosed, "Application is closed or already submitted.");
+
+        var result = await _repo.DeletePhotoAsync(applicationId, candidateId);
+        if (result.Code is { } code)
+            return Problem(new ProcMsg(result.Message, result.Code));
+
+        if (!string.IsNullOrEmpty(result.OldPhotoPath))
+        {
+            await _storage.DeletePhotoAsync(result.OldPhotoPath);
+        }
+
+        await _auth.WriteAuditAsync(
+            CurrentUserId, AuditAction.CandidatePhotoDeleted, AuditEntity.Candidate, candidateId, ClientIp);
+
+        return Ok(new { message = "Photo deleted." });
+    }
 
     // ---------------------------------------------------------------- submit
 

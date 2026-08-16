@@ -18,6 +18,8 @@ public sealed class FormTests : IntegrationTest
     [InlineData("PUT",    "/api/form/1/education")]
     [InlineData("PUT",    "/api/form/1/jobs/1")]
     [InlineData("PUT",    "/api/form/1/salary-expectation")]
+    [InlineData("GET",    "/api/form/1/photo")]
+    [InlineData("DELETE", "/api/form/1/photo")]
     [InlineData("POST",   "/api/form/1/consent")]
     [InlineData("POST",   "/api/form/1/submit")]
     [InlineData("DELETE", "/api/form/1/jobs/1")]
@@ -29,6 +31,21 @@ public sealed class FormTests : IntegrationTest
 
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, recruiter.StatusCode);
+    }
+
+    [Fact]
+    public async Task Photo_upload_refuses_staff_and_anonymous_callers()
+    {
+        var anonymous = _fixture.CreateAnonymousClient();
+        var recruiter = _fixture.CreateClientFor(RoleCode.Recruiter);
+
+        using var contentAnon = CreatePhotoContent(JpegBytes, "p.jpg", "image/jpeg");
+        var anonRes = await anonymous.PutAsync("/api/form/1/photo", contentAnon);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonRes.StatusCode);
+
+        using var contentRecr = CreatePhotoContent(JpegBytes, "p.jpg", "image/jpeg");
+        var recrRes = await recruiter.PutAsync("/api/form/1/photo", contentRecr);
+        Assert.Equal(HttpStatusCode.Forbidden, recrRes.StatusCode);
     }
 
     [Fact]
@@ -50,6 +67,7 @@ public sealed class FormTests : IntegrationTest
     [InlineData("DELETE", "jobs/1")]
     [InlineData("PUT",    "education")]
     [InlineData("PUT",    "salary-expectation")]
+    [InlineData("DELETE", "photo")]
     [InlineData("POST",   "consent")]
     [InlineData("POST",   "submit")]
     public async Task No_write_route_touches_another_candidates_application(string method, string path)
@@ -690,6 +708,119 @@ public sealed class FormTests : IntegrationTest
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    // ---------------------------------------------------------------- photo tests
+
+    private static readonly byte[] JpegBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01];
+    private static readonly byte[] PngBytes  = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+
+    private static MultipartFormDataContent CreatePhotoContent(byte[] bytes, string fileName, string contentType)
+    {
+        var form = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(bytes);
+        fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        form.Add(fileContent, "file", fileName);
+        return form;
+    }
+
+    [Fact]
+    public async Task Photo_upload_saves_and_retrieves_valid_jpeg_and_png()
+    {
+        var (candidate, applicationId, candidateId) = await SeedCandidateAsync();
+
+        // 1. Initially no photo
+        var initialReview = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(initialReview);
+        Assert.False(initialReview.HasPhoto);
+
+        // 2. Upload JPEG
+        using var jpegContent = CreatePhotoContent(JpegBytes, "portrait.jpg", "image/jpeg");
+        var jpegUploadResponse = await candidate.PutAsync($"/api/form/{applicationId}/photo", jpegContent);
+        Assert.Equal(HttpStatusCode.OK, jpegUploadResponse.StatusCode);
+
+        // Review reflects photo
+        var reviewAfterJpeg = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(reviewAfterJpeg);
+        Assert.True(reviewAfterJpeg.HasPhoto);
+
+        // Candidate can fetch photo
+        var getPhotoResponse = await candidate.GetAsync($"/api/form/{applicationId}/photo");
+        Assert.Equal(HttpStatusCode.OK, getPhotoResponse.StatusCode);
+        Assert.Equal("image/jpeg", getPhotoResponse.Content.Headers.ContentType?.MediaType);
+        var downloadedBytes = await getPhotoResponse.Content.ReadAsByteArrayAsync();
+        Assert.Equal(JpegBytes, downloadedBytes);
+
+        // Staff can fetch photo by candidate id
+        var recruiter = _fixture.CreateClientFor(RoleCode.Recruiter);
+        var staffPhotoResponse = await recruiter.GetAsync($"/api/candidate/{candidateId}/photo");
+        Assert.Equal(HttpStatusCode.OK, staffPhotoResponse.StatusCode);
+        Assert.Equal("image/jpeg", staffPhotoResponse.Content.Headers.ContentType?.MediaType);
+
+        // 3. Replace with PNG
+        using var pngContent = CreatePhotoContent(PngBytes, "new_portrait.png", "image/png");
+        var pngUploadResponse = await candidate.PutAsync($"/api/form/{applicationId}/photo", pngContent);
+        Assert.Equal(HttpStatusCode.OK, pngUploadResponse.StatusCode);
+
+        var getPngResponse = await candidate.GetAsync($"/api/form/{applicationId}/photo");
+        Assert.Equal(HttpStatusCode.OK, getPngResponse.StatusCode);
+        Assert.Equal("image/png", getPngResponse.Content.Headers.ContentType?.MediaType);
+        var pngBytesDownloaded = await getPngResponse.Content.ReadAsByteArrayAsync();
+        Assert.Equal(PngBytes, pngBytesDownloaded);
+    }
+
+    [Fact]
+    public async Task Photo_upload_rejects_corrupt_files_or_invalid_magic_bytes()
+    {
+        var (candidate, applicationId, _) = await SeedCandidateAsync();
+
+        // Text file renamed as .jpg (invalid magic bytes)
+        byte[] fakeBytes = "This is not an image"u8.ToArray();
+        using var fakeContent = CreatePhotoContent(fakeBytes, "fake.jpg", "image/jpeg");
+
+        var response = await candidate.PutAsync($"/api/form/{applicationId}/photo", fakeContent);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+
+        // Empty file
+        using var emptyContent = CreatePhotoContent([], "empty.jpg", "image/jpeg");
+        var emptyResponse = await candidate.PutAsync($"/api/form/{applicationId}/photo", emptyContent);
+        Assert.Equal(HttpStatusCode.BadRequest, emptyResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Photo_delete_removes_stored_photo()
+    {
+        var (candidate, applicationId, candidateId) = await SeedCandidateAsync();
+
+        using var jpegContent = CreatePhotoContent(JpegBytes, "portrait.jpg", "image/jpeg");
+        await candidate.PutAsync($"/api/form/{applicationId}/photo", jpegContent);
+
+        // Delete photo
+        var deleteResponse = await candidate.DeleteAsync($"/api/form/{applicationId}/photo");
+        Assert.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
+
+        // Review reflects no photo
+        var review = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(review);
+        Assert.False(review.HasPhoto);
+
+        // Subsequent get returns 404
+        var getResponse = await candidate.GetAsync($"/api/form/{applicationId}/photo");
+        Assert.Equal(HttpStatusCode.NotFound, getResponse.StatusCode);
+
+        var recruiter = _fixture.CreateClientFor(RoleCode.Recruiter);
+        var staffGetResponse = await recruiter.GetAsync($"/api/candidate/{candidateId}/photo");
+        Assert.Equal(HttpStatusCode.NotFound, staffGetResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Foreign_candidate_photo_access_returns_not_found()
+    {
+        var (mine, _, _)       = await SeedCandidateAsync();
+        var (_, theirApp, _)   = await SeedCandidateAsync();
+
+        var response = await mine.GetAsync($"/api/form/{theirApp}/photo");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     private sealed record SaveJobBody(
         string CompanyName, string PositionName, DateOnly StartDate, DateOnly? EndDate,
         decimal MonthlySalary, string LeavingReasonCode, string SupervisorRatingCode,
@@ -700,8 +831,8 @@ public sealed class FormTests : IntegrationTest
                                         bool Required, string? Institution);
     private sealed record JobBody(int Id, short SortOrder, string CompanyName);
     private sealed record ReviewBody(EducationBody[] Education, JobBody[] Jobs,
-                                     decimal? SalaryExpectation, bool ConsentGiven,
-                                     string[] Blockers, bool CanSubmit);
+                                     decimal? SalaryExpectation, bool HasPhoto,
+                                     bool ConsentGiven, string[] Blockers, bool CanSubmit);
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent);
     private sealed record CreatedBody(int Id, string Message);
 }
