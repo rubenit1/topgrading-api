@@ -10,6 +10,13 @@ public sealed record EnrolRow(
     string? Message, int? Code, int? CandidateId, int? ApplicationId,
     int? AppUserId, bool CredentialsNeeded);
 
+/// <summary>
+/// What `fn_candidate_create` returns. Has its own type because pool registration does not
+/// create an application, so there is no application_id.
+/// </summary>
+public sealed record CreateCandidateRow(
+    string? Message, int? Code, int? CandidateId, int? AppUserId, bool CredentialsNeeded);
+
 /// <summary>The person, and their participation in each vacancy.</summary>
 public sealed class CandidateRepo
 {
@@ -60,11 +67,11 @@ public sealed class CandidateRepo
             }))!;
     }
 
-    public async Task<EnrolRow> CreateAsync(
+    public async Task<CreateCandidateRow> CreateAsync(
         CreateCandidateDto dto, string passwordHash, DateTime expiresAt, int actorId)
     {
         using var conn = Open();
-        return (await conn.QueryFirstOrDefaultAsync<EnrolRow>(
+        return (await conn.QueryFirstOrDefaultAsync<CreateCandidateRow>(
             @"SELECT * FROM fn_candidate_create(@nationalId, @fullName, @email,
                                                 @passwordHash, @expiresAt, @actorId)",
             new

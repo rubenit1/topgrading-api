@@ -15,6 +15,7 @@ public sealed class CandidateTests : IntegrationTest
     [InlineData("GET",  "/api/candidate")]
     [InlineData("GET",  "/api/candidate/1")]
     [InlineData("POST", "/api/candidate/enrol")]
+    [InlineData("POST", "/api/candidate/create")]
     [InlineData("POST", "/api/candidate/1/resend-credentials")]
     [InlineData("GET",  "/api/application")]
     [InlineData("GET",  "/api/application/1")]
@@ -147,6 +148,98 @@ public sealed class CandidateTests : IntegrationTest
 
         Assert.Equal(real, stored.Email);
         Assert.Equal("Ana López", stored.FullName);
+    }
+
+    // ---------------------------------------------------------------- independent candidate creation
+
+    [Fact]
+    public async Task Creating_a_candidate_in_global_pool_creates_the_account_and_records_audit_event()
+    {
+        var staffId = await SeedUserAsync(RoleCode.Recruiter);
+        var staff   = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
+        var dpi     = NewDpi();
+        var email   = NewEmail();
+
+        var response = await staff.PostAsJsonAsync("/api/candidate/create", new
+        {
+            nationalId = dpi, fullName = "Rubén Pérez", email
+        });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadFromJsonAsync<CreateCandidateBody>();
+        Assert.NotNull(body);
+        Assert.True(body.CredentialsSent);
+        Assert.True(body.CandidateId > 0);
+
+        Assert.Equal(
+            new[] { "candidateId", "credentialsSent", "message" },
+            await PropertyNamesAsync(response));
+
+        var candidateExists = await QuerySingleAsync<int>(
+            "SELECT count(*) FROM candidate WHERE id = @id", new { id = body.CandidateId });
+        Assert.Equal(1, candidateExists);
+
+        var applications = await QuerySingleAsync<int>(
+            "SELECT count(*) FROM application WHERE candidate_id = @id", new { id = body.CandidateId });
+        Assert.Equal(0, applications);
+
+        var account = await QuerySingleAsync<(bool MustChange, DateTime? Expires)>(
+            @"SELECT u.must_change_password, u.password_expires_at
+                FROM candidate c JOIN app_user u ON u.id = c.app_user_id
+               WHERE c.id = @id", new { id = body.CandidateId });
+        Assert.True(account.MustChange);
+        Assert.NotNull(account.Expires);
+
+        var audited = await QuerySingleAsync<int>(
+            @"SELECT count(*) FROM audit_event
+               WHERE action = @action AND entity_id = @id AND app_user_id = @actorId",
+            new { action = AuditAction.CandidateCreated, id = body.CandidateId, actorId = staffId });
+        Assert.Equal(1, audited);
+    }
+
+    [Fact]
+    public async Task Creating_a_candidate_with_duplicate_dpi_returns_40901()
+    {
+        var staff = await StaffClientAsync();
+        var dpi   = NewDpi();
+
+        var first = await staff.PostAsJsonAsync("/api/candidate/create", new
+        {
+            nationalId = dpi, fullName = "Rubén Pérez", email = NewEmail()
+        });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var second = await staff.PostAsJsonAsync("/api/candidate/create", new
+        {
+            nationalId = dpi, fullName = "Otro Nombre", email = NewEmail()
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        var problem = await second.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.Duplicate, problem!.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Creating_a_candidate_with_duplicate_email_returns_40901()
+    {
+        var staff = await StaffClientAsync();
+        var email = NewEmail();
+
+        var first = await staff.PostAsJsonAsync("/api/candidate/create", new
+        {
+            nationalId = NewDpi(), fullName = "Rubén Pérez", email
+        });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var second = await staff.PostAsJsonAsync("/api/candidate/create", new
+        {
+            nationalId = NewDpi(), fullName = "Otro Nombre", email
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        var problem = await second.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.Duplicate, problem!.ErrorCode);
     }
 
     [Fact]
@@ -819,6 +912,7 @@ public sealed class CandidateTests : IntegrationTest
 
 
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent, string Message);
+    private sealed record CreateCandidateBody(int CandidateId, bool CredentialsSent, string Message);
     private sealed record CandidateBody(int Id, string? NationalId, string FullName, string Email);
     private sealed record ApplicationBody(int Id, string StatusCode, DateTime? SubmittedAt, long TotalCount, bool VacancyOpen);
     private sealed record CreatedBody(int Id, string Message);
