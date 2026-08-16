@@ -192,7 +192,7 @@ public sealed class SnapshotBuilderTests
         EndDate               = end is null ? null : DateOnly.Parse(end),
         MonthlySalary         = salary,
         LeavingReasonCode     = end is null ? "N" : "A",
-        LeavingReasonLabel    = end is null ? "Aún Laborando" : "Renuncia",
+        LeavingReasonLabel    = end is null ? "Aún laborando" : "Renuncia",
         SupervisorRatingCode  = "5",
         SupervisorRatingLabel = "Excelente",
         RatingColorHex        = "#2E7D32"

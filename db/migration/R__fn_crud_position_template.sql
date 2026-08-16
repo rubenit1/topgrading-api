@@ -155,7 +155,9 @@ AS $$
 BEGIN
     IF p_catalog = 'LEAVING_REASON' THEN
         RETURN QUERY
-            SELECT lr.code::varchar, lr.label, lr.original_label, NULL::smallint
+            -- `extra` used to carry the English label of the source methodology. That column
+            -- was dropped in V012 and nothing read it, so this catalogue has no extra datum.
+            SELECT lr.code::varchar, lr.label, NULL::varchar, NULL::smallint
             FROM leaving_reason lr WHERE lr.active ORDER BY lr.code;
 
     ELSIF p_catalog = 'SUPERVISOR_RATING' THEN
