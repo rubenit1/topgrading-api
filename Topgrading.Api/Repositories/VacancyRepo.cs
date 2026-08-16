@@ -9,7 +9,7 @@ public sealed class VacancyRepo
 {
     private const string VacancyFn =
         "SELECT * FROM fn_crud_vacancy(@option::char(1), @id, @clientId, @positionName, "
-      + "@positionTemplateId, @recruiterId, @open, @onlyOpen, @page, @pageSize, @actorId)";
+      + "@positionTemplateId, @recruiterId, @open, @page, @pageSize, @actorId)";
 
     private readonly string _cs;
 
@@ -22,9 +22,9 @@ public sealed class VacancyRepo
     private static object VacancyArgs(
         string option, int? id = null, int? clientId = null, string? positionName = null,
         short? positionTemplateId = null, int? recruiterId = null, bool? open = null,
-        bool onlyOpen = false, int page = 1, int pageSize = 20, int? actorId = null)
+        int page = 1, int pageSize = 20, int? actorId = null)
         => new { option, id, clientId, positionName, positionTemplateId, recruiterId,
-                 open, onlyOpen, page, pageSize, actorId };
+                 open, page, pageSize, actorId };
 
     public async Task<(ProcMsg Result, int? Id)> CreateVacancyAsync(VacancyCreateDto dto, int actorId)
     {
@@ -37,12 +37,17 @@ public sealed class VacancyRepo
         return (new ProcMsg(row?.Message, row?.Code), row?.Id);
     }
 
+    /// <summary>
+    /// <paramref name="open"/> tiene tres estados y los tres importan: null trae todas, true solo
+    /// las abiertas y false solo las cerradas. Antes era un booleano de dos, y por eso la pestaña
+    /// Cerradas de la interfaz mostraba todo.
+    /// </summary>
     public async Task<IReadOnlyList<VacancyDto>> ListVacanciesAsync(
-        int? clientId, int? recruiterId, bool onlyOpen, int page, int pageSize)
+        int? clientId, int? recruiterId, bool? open, int page, int pageSize)
     {
         using var conn = Open();
         return (await conn.QueryAsync<VacancyDto>(VacancyFn, VacancyArgs(
-            "R", clientId: clientId, recruiterId: recruiterId, onlyOpen: onlyOpen,
+            "R", clientId: clientId, recruiterId: recruiterId, open: open,
             page: page, pageSize: pageSize))).ToList();
     }
 

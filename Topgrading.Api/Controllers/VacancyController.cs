@@ -28,10 +28,14 @@ public sealed class VacancyController : ApiControllerBase
     [HttpGet]
     public async Task<ActionResult<IEnumerable<VacancyDto>>> List(
         [FromQuery] int? clientId, [FromQuery] int? recruiterId,
-        [FromQuery] bool onlyOpen = false,
+        // Se llama `open` y no `onlyOpen` porque es lo que el frontend manda desde siempre. Mientras
+        // el nombre no coincidió, ASP.NET descartó el parámetro sin decir nada y toda la lista salía
+        // sin filtrar: las tres pestañas mostraban lo mismo. Un parámetro de consulta que no liga no
+        // rompe nada, y por eso hay que probarlo.
+        [FromQuery] bool? open = null,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
-        => Ok(await _repo.ListVacanciesAsync(clientId, recruiterId, onlyOpen, page, pageSize));
+        => Ok(await _repo.ListVacanciesAsync(clientId, recruiterId, open, page, pageSize));
 
     [HttpGet("{id:int}")]
     public async Task<ActionResult<VacancyDto>> Get(int id)

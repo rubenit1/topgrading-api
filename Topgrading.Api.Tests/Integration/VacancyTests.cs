@@ -237,20 +237,56 @@ public sealed class VacancyTests : IntegrationTest
         Assert.True(reopened!.Open);
     }
 
+    /// <summary>
+    /// El filtro tiene tres estados y los tres se prueban, incluido "solo cerradas", que la versión
+    /// anterior no podía expresar: era un booleano `onlyOpen` de dos estados.
+    ///
+    /// La versión anterior de esta prueba pasaba con el bug presente porque consultaba con el nombre
+    /// del servidor (`onlyOpen`) y el frontend siempre mandó `open`. ASP.NET descarta en silencio un
+    /// parámetro que no liga, así que la lista salía sin filtrar y las tres pestañas de la interfaz
+    /// mostraban lo mismo. Cada repositorio estaba de acuerdo consigo mismo y en desacuerdo con el
+    /// otro. **El nombre del parámetro es parte del contrato: se prueba tal como lo manda el cliente.**
+    /// </summary>
     [Fact]
-    public async Task Only_open_vacancies_are_listed_when_requested()
+    public async Task Vacancies_can_be_listed_by_open_closed_or_both()
     {
         var staff = await ClientForAsync(RoleCode.Recruiter);
-        var (clientId, vacancyId) = await SeedVacancyAsync(staff);
+        var (clientId, closedId) = await SeedVacancyAsync(staff);
 
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        // La segunda va bajo el MISMO cliente: acotar por clientId es lo que hace que estas
+        // aserciones no dependan de lo que otras pruebas hayan dejado en la base compartida.
+        var secondResponse = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Jefe de Turno",
+            positionTemplateId = await QuerySingleAsync<short>(
+                "SELECT id FROM position_template WHERE code = 'EXECUTIVE'"),
+            recruiterId = await AnyRecruiterIdAsync()
+        });
+        secondResponse.EnsureSuccessStatusCode();
+        var openId = (await secondResponse.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
-        var all  = await staff.GetFromJsonAsync<VacancyBody[]>($"/api/vacancy?clientId={clientId}");
-        var open = await staff.GetFromJsonAsync<VacancyBody[]>(
-            $"/api/vacancy?clientId={clientId}&onlyOpen=true");
+        var closedResponse = await staff.PutAsJsonAsync(
+            $"/api/vacancy/{closedId}/open", new { open = false });
+        closedResponse.EnsureSuccessStatusCode();
 
-        Assert.Contains(all!, v => v.Id == vacancyId);
-        Assert.DoesNotContain(open!, v => v.Id == vacancyId);
+        var all    = await staff.GetFromJsonAsync<VacancyBody[]>($"/api/vacancy?clientId={clientId}");
+        var opened = await staff.GetFromJsonAsync<VacancyBody[]>(
+            $"/api/vacancy?clientId={clientId}&open=true");
+        var closed = await staff.GetFromJsonAsync<VacancyBody[]>(
+            $"/api/vacancy?clientId={clientId}&open=false");
+
+        // Sin filtro viajan las dos.
+        Assert.Contains(all!, v => v.Id == openId);
+        Assert.Contains(all!, v => v.Id == closedId);
+
+        // open=true deja fuera la cerrada. Afirmar solo que la abierta está no prueba nada: sería
+        // cierto igual sin filtrar, que es exactamente como este bug sobrevivió.
+        Assert.Contains(opened!, v => v.Id == openId);
+        Assert.DoesNotContain(opened!, v => v.Id == closedId);
+
+        // open=false es el caso que antes no existía.
+        Assert.Contains(closed!, v => v.Id == closedId);
+        Assert.DoesNotContain(closed!, v => v.Id == openId);
     }
 
     [Fact]

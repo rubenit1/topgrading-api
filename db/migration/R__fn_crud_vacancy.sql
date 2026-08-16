@@ -14,6 +14,17 @@
 -- Creating a vacancy copies the template's competencies. From then on the two are independent:
 -- editing a template must never rewrite an evaluation already under way.
 
+-- p_only_open era un booleano de dos estados: filtrar a abiertas, o no filtrar. No podía expresar
+-- "solo cerradas", así que la pestaña Cerradas de la interfaz devolvía todo. Se reemplaza por
+-- p_open, que ya existía, con los tres estados que el filtro necesita: NULL todas, true abiertas,
+-- false cerradas. Que su significado dependa del option es el idioma de estas funciones.
+--
+-- El DROP no es decorativo: quitar un parámetro cambia la firma y CREATE OR REPLACE no puede
+-- hacerlo. Contra la base de los tests, que Testcontainers levanta nueva, la función se crea por
+-- primera vez y nada falla; contra una base que ya existe, Flyway aborta el despliegue.
+DROP FUNCTION IF EXISTS fn_crud_vacancy(
+    char, integer, integer, varchar, smallint, integer, boolean, boolean, integer, integer, integer);
+
 CREATE OR REPLACE FUNCTION fn_crud_vacancy(
     p_option               char(1),
     p_id                   integer      DEFAULT NULL,
@@ -22,7 +33,6 @@ CREATE OR REPLACE FUNCTION fn_crud_vacancy(
     p_position_template_id smallint     DEFAULT NULL,
     p_recruiter_id         integer      DEFAULT NULL,
     p_open                 boolean      DEFAULT NULL,
-    p_only_open            boolean      DEFAULT false,
     p_page                 integer      DEFAULT 1,
     p_page_size            integer      DEFAULT 20,
     p_actor_id             integer      DEFAULT NULL
@@ -158,7 +168,7 @@ BEGIN
             JOIN position_template pt ON pt.id = v.position_template_id
             JOIN app_user u ON u.id = v.recruiter_id
             WHERE v.active
-              AND (NOT p_only_open OR v.open)
+              AND (p_open IS NULL OR v.open = p_open)
               AND (p_client_id IS NULL OR v.client_id = p_client_id)
               AND (p_recruiter_id IS NULL OR v.recruiter_id = p_recruiter_id)
             ORDER BY v.created_at DESC
