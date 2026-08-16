@@ -135,6 +135,86 @@ public sealed class PermissionTests : IntegrationTest
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    /// <summary>
+    /// La guarda 42252 existía en la función SQL sin que ninguna prueba la ejercitara. Es la que
+    /// impide escalar: sin ella, cualquiera que administre permisos se concede los que le falten y
+    /// llega a administrador. Una guarda sin prueba es una guarda que nadie sabe si sigue viva.
+    ///
+    /// El actor es una reclutadora a la que se le concede PERMISSION_MANAGE por excepción, así que
+    /// puede administrar permisos pero NO posee USER_MANAGE. Intentar concederlo debe fallar.
+    /// </summary>
+    [Fact]
+    public async Task Nobody_can_grant_a_permission_they_do_not_hold()
+    {
+        var admin = await AdminClientAsync();
+        var (actor, actorId) = await RecruiterWithIdAsync();
+        var (_, targetId) = await RecruiterWithIdAsync();
+
+        var manageId = await QuerySingleAsync<short>(
+            "SELECT id FROM permission WHERE code = @code", new { code = Perm.PermissionManage });
+        var userManageId = await QuerySingleAsync<short>(
+            "SELECT id FROM permission WHERE code = @code", new { code = Perm.UserManage });
+
+        // El administrador habilita a la reclutadora para administrar permisos, y nada más.
+        var granted = await admin.PutAsJsonAsync($"/api/user/{actorId}/permissions",
+            new SaveUserPermissionsDto(new[] { new SavePermissionOverrideDto(manageId, true) }));
+        granted.EnsureSuccessStatusCode();
+
+        // Ahora intenta conceder algo que ella misma no tiene.
+        var response = await actor.PutAsJsonAsync($"/api/user/{targetId}/permissions",
+            new SaveUserPermissionsDto(new[] { new SavePermissionOverrideDto(userManageId, true) }));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(42252, problem!.ErrorCode);
+
+        // Y el permiso no quedó puesto pese al error.
+        var stuck = await QuerySingleAsync<int>(
+            @"SELECT count(*) FROM user_permission
+               WHERE app_user_id = @targetId AND permission_id = @userManageId AND granted",
+            new { targetId, userManageId });
+        Assert.Equal(0, stuck);
+    }
+
+    /// <summary>
+    /// La red que sostiene todo el cambio de motor: cada rol puede exactamente lo mismo que antes.
+    /// Fija el reparto del seed, así que ampliar un rol por descuido rompe acá y no en producción.
+    ///
+    /// Las demás pruebas atrapan una capacidad PERDIDA, porque fallan cuando alguien deja de poder
+    /// algo. Una capacidad GANADA no la ve ninguna: nadie prueba lo que no debería existir. Esta sí.
+    /// </summary>
+    [Theory]
+    [InlineData(RoleCode.Admin, new[]
+    {
+        Perm.CandidateRead, Perm.CandidateCreate, Perm.CandidateUpdate, Perm.CandidateDelete,
+        Perm.VacancyRead, Perm.VacancyCreate, Perm.VacancyUpdate, Perm.VacancyDelete,
+        Perm.ApplicationRead, Perm.ApplicationEnrol, Perm.ApplicationStageUpdate,
+        Perm.EvaluationRead, Perm.EvaluationSave, Perm.SnapshotRead, Perm.ReportRead,
+        Perm.CatalogRead, Perm.ClientManage, Perm.CatalogManage,
+        Perm.UserRead, Perm.UserManage, Perm.PermissionManage
+    })]
+    // RECRUITER no lleva VACANCY_DELETE, CATALOG_MANAGE, USER_READ, USER_MANAGE ni
+    // PERMISSION_MANAGE: los tres primeros se los dio V015 por error y se los quita V016.
+    [InlineData(RoleCode.Recruiter, new[]
+    {
+        Perm.CandidateRead, Perm.CandidateCreate, Perm.CandidateUpdate, Perm.CandidateDelete,
+        Perm.VacancyRead, Perm.VacancyCreate, Perm.VacancyUpdate,
+        Perm.ApplicationRead, Perm.ApplicationEnrol, Perm.ApplicationStageUpdate,
+        Perm.EvaluationRead, Perm.EvaluationSave, Perm.SnapshotRead, Perm.ReportRead,
+        Perm.CatalogRead, Perm.ClientManage
+    })]
+    public async Task The_seed_gives_each_role_exactly_the_permissions_it_had_before(
+        string roleCode, string[] expected)
+    {
+        var userId = await SeedUserAsync(roleCode);
+
+        var actual = await QueryAsync<string>(
+            "SELECT permission_code FROM fn_user_get_effective_permissions(@userId)", new { userId });
+
+        // Ordenados para que el mensaje de fallo diga qué sobra y qué falta, no sólo que difieren.
+        Assert.Equal(expected.OrderBy(p => p).ToArray(), actual.OrderBy(p => p).ToArray());
+    }
+
     // ---------------------------------------------------------------- Anti-Lockout
 
     [Fact]

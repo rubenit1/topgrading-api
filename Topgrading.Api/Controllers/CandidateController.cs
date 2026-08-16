@@ -95,7 +95,12 @@ public sealed class CandidateController : ApiControllerBase
 
         if (User.Identity?.IsAuthenticated == true)
         {
-            if (User.IsInRole(RoleCode.Admin) || await _permissionCache.HasPermissionAsync(CurrentUserId, Perm.CandidateRead))
+            // Sin atajo por rol. Un `IsInRole(Admin) ||` acá le devolvería el acceso a un
+            // administrador al que se le negó CANDIDATE_READ con una excepción, mientras la pantalla
+            // sigue mostrando "negado aparte". Esa es justamente la casilla que miente. El motor de
+            // permisos es la única autoridad; que ADMIN traiga los 20 permisos en el seed ya cubre
+            // el caso normal sin necesidad de una excepción en el código.
+            if (await _permissionCache.HasPermissionAsync(CurrentUserId, Perm.CandidateRead))
             {
                 isAuthorized = true;
                 actorId = CurrentUserId;
