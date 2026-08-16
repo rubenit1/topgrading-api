@@ -1,6 +1,24 @@
 # Plan — lo que salió de la demo con Daphnee (13/08/2026)
 
-**Estado: PLAN, NO EJECUTADO.**
+**Estado: B-1, B-2, C-1 y F-1 CERRADOS y verificados en producción el 16/08/2026. El resto sigue
+siendo plan no ejecutado.**
+
+Prueba de cierre de B-1 y B-2, hecha contra producción por la interfaz real, con los datos exactos de
+la demo (`3003541690101`, `estuardo12ps@gmail.com`):
+
+| | |
+|---|---|
+| `POST /api/candidate/create` | **200** (antes 500) |
+| `candidate` 4 / `app_user` 8 | `estuardo12ps@gmail.com` |
+| `credential_delivery` | 02:39:49 |
+| `audit_event` | `CANDIDATE_CREATED` id 186, 02:39:50 |
+| Correo | **recibido**, confirmado por el usuario |
+
+Ese `CANDIDATE_CREATED` es el primero que existe en toda la historia de esa base, y es la prueba: la
+escritura de auditoría va **después** del `await` que manda el correo, así que su existencia
+demuestra que esa línea se ejecutó sin lanzar. Su ausencia era la firma del bug.
+
+**El correo nunca estuvo roto.** Era el mismo B-1 visto desde otro ángulo.
 
 Origen: `../Topgrading/assertive-requerimientos.md`, transcripción de la demo. Los tiempos entre
 paréntesis remiten a esa transcripción.
