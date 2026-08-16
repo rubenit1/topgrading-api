@@ -2,7 +2,8 @@ namespace Topgrading.Api.Services;
 
 /// <summary>
 /// Local filesystem implementation of <see cref="IPhotoStorage"/>.
-/// Stores photos under a persistent directory on the host/App Service.
+/// Stores photos under a persistent directory on the host/App Service (/home/storage/photos in production).
+/// Validates writability on application startup and fails loudly if the directory is inaccessible.
 /// </summary>
 public sealed class LocalPhotoStorage : IPhotoStorage
 {
@@ -20,12 +21,31 @@ public sealed class LocalPhotoStorage : IPhotoStorage
                 ? configuredPath
                 : Path.Combine(AppContext.BaseDirectory, configuredPath);
         }
+        else if (OperatingSystem.IsLinux() && Directory.Exists("/home"))
+        {
+            _storagePath = "/home/storage/photos";
+        }
         else
         {
             _storagePath = Path.Combine(AppContext.BaseDirectory, "storage", "photos");
         }
 
-        Directory.CreateDirectory(_storagePath);
+        try
+        {
+            Directory.CreateDirectory(_storagePath);
+
+            // Startup check: write and delete a probe file to guarantee the path is writable.
+            var probeFile = Path.Combine(_storagePath, $".probe_{Guid.NewGuid():N}.tmp");
+            File.WriteAllBytes(probeFile, [0x01, 0x02]);
+            File.Delete(probeFile);
+
+            _logger.LogInformation("Photo storage initialized and verified writable at {StoragePath}", _storagePath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "FATAL: Photo storage path '{StoragePath}' is not accessible or writable.", _storagePath);
+            throw new InvalidOperationException($"FATAL: Photo storage directory '{_storagePath}' is not accessible or writable.", ex);
+        }
     }
 
     public async Task<string> SavePhotoAsync(Stream stream, string extension, CancellationToken ct = default)

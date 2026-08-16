@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Dapper;
+using SixLabors.ImageSharp;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Services;
 
@@ -18,14 +19,12 @@ public sealed class FormTests : IntegrationTest
     [InlineData("PUT",    "/api/form/1/education")]
     [InlineData("PUT",    "/api/form/1/jobs/1")]
     [InlineData("PUT",    "/api/form/1/salary-expectation")]
-    [InlineData("GET",    "/api/form/1/photo")]
     [InlineData("DELETE", "/api/form/1/photo")]
     [InlineData("POST",   "/api/form/1/consent")]
     [InlineData("POST",   "/api/form/1/submit")]
     [InlineData("DELETE", "/api/form/1/jobs/1")]
-    public async Task Staff_and_anonymous_callers_are_refused(string method, string url)
+    public async Task Anonymous_and_staff_callers_are_refused(string method, string url)
     {
-        // The form belongs to the candidate. A recruiter fills nothing in on their behalf.
         var anonymous = await SendAsync(_fixture.CreateAnonymousClient(), method, url);
         var recruiter = await SendAsync(_fixture.CreateClientFor(RoleCode.Recruiter), method, url);
 
@@ -39,11 +38,11 @@ public sealed class FormTests : IntegrationTest
         var anonymous = _fixture.CreateAnonymousClient();
         var recruiter = _fixture.CreateClientFor(RoleCode.Recruiter);
 
-        using var contentAnon = CreatePhotoContent(JpegBytes, "p.jpg", "image/jpeg");
+        using var contentAnon = CreatePhotoContent(CreateValidJpegBytes(100, 100), "p.jpg", "image/jpeg");
         var anonRes = await anonymous.PutAsync("/api/form/1/photo", contentAnon);
         Assert.Equal(HttpStatusCode.Unauthorized, anonRes.StatusCode);
 
-        using var contentRecr = CreatePhotoContent(JpegBytes, "p.jpg", "image/jpeg");
+        using var contentRecr = CreatePhotoContent(CreateValidJpegBytes(100, 100), "p.jpg", "image/jpeg");
         var recrRes = await recruiter.PutAsync("/api/form/1/photo", contentRecr);
         Assert.Equal(HttpStatusCode.Forbidden, recrRes.StatusCode);
     }
@@ -710,8 +709,28 @@ public sealed class FormTests : IntegrationTest
 
     // ---------------------------------------------------------------- photo tests
 
-    private static readonly byte[] JpegBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01];
-    private static readonly byte[] PngBytes  = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D];
+    private static byte[] CreateValidJpegBytes(int width = 800, int height = 800, bool withExif = true)
+    {
+        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
+        if (withExif)
+        {
+            var profile = new SixLabors.ImageSharp.Metadata.Profiles.Exif.ExifProfile();
+            profile.SetValue(SixLabors.ImageSharp.Metadata.Profiles.Exif.ExifTag.Software, "Phone Camera Simulator");
+            profile.SetValue(SixLabors.ImageSharp.Metadata.Profiles.Exif.ExifTag.GPSLatitude, new SixLabors.ImageSharp.Rational[] { new(14, 1), new(38, 1), new(0, 1) });
+            image.Metadata.ExifProfile = profile;
+        }
+        using var ms = new MemoryStream();
+        image.SaveAsJpeg(ms);
+        return ms.ToArray();
+    }
+
+    private static byte[] CreateValidPngBytes(int width = 400, int height = 400)
+    {
+        using var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(width, height);
+        using var ms = new MemoryStream();
+        image.SaveAsPng(ms);
+        return ms.ToArray();
+    }
 
     private static MultipartFormDataContent CreatePhotoContent(byte[] bytes, string fileName, string contentType)
     {
@@ -723,7 +742,7 @@ public sealed class FormTests : IntegrationTest
     }
 
     [Fact]
-    public async Task Photo_upload_saves_and_retrieves_valid_jpeg_and_png()
+    public async Task Photo_upload_saves_resizes_strips_exif_and_serves_anonymously_via_token()
     {
         var (candidate, applicationId, candidateId) = await SeedCandidateAsync();
 
@@ -731,40 +750,70 @@ public sealed class FormTests : IntegrationTest
         var initialReview = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
         Assert.NotNull(initialReview);
         Assert.False(initialReview.HasPhoto);
+        Assert.Null(initialReview.PhotoUrl);
 
-        // 2. Upload JPEG
-        using var jpegContent = CreatePhotoContent(JpegBytes, "portrait.jpg", "image/jpeg");
+        // 2. Upload 800x800 JPEG with EXIF tags
+        var rawJpegWithExif = CreateValidJpegBytes(width: 800, height: 800, withExif: true);
+        using var jpegContent = CreatePhotoContent(rawJpegWithExif, "portrait.jpg", "image/jpeg");
         var jpegUploadResponse = await candidate.PutAsync($"/api/form/{applicationId}/photo", jpegContent);
         Assert.Equal(HttpStatusCode.OK, jpegUploadResponse.StatusCode);
 
-        // Review reflects photo
+        // Review reflects photo and carries signed photo URL
         var reviewAfterJpeg = await candidate.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
         Assert.NotNull(reviewAfterJpeg);
         Assert.True(reviewAfterJpeg.HasPhoto);
+        Assert.NotNull(reviewAfterJpeg.PhotoUrl);
+        Assert.Contains($"/api/form/{applicationId}/photo?token=", reviewAfterJpeg.PhotoUrl);
 
-        // Candidate can fetch photo
-        var getPhotoResponse = await candidate.GetAsync($"/api/form/{applicationId}/photo");
-        Assert.Equal(HttpStatusCode.OK, getPhotoResponse.StatusCode);
-        Assert.Equal("image/jpeg", getPhotoResponse.Content.Headers.ContentType?.MediaType);
-        var downloadedBytes = await getPhotoResponse.Content.ReadAsByteArrayAsync();
-        Assert.Equal(JpegBytes, downloadedBytes);
+        // 3. Browser-style anonymous request: NO Authorization header, using only ?token=...
+        var anonymousClient = _fixture.CreateAnonymousClient();
+        var anonPhotoResponse = await anonymousClient.GetAsync(reviewAfterJpeg.PhotoUrl);
+        Assert.Equal(HttpStatusCode.OK, anonPhotoResponse.StatusCode);
+        Assert.Equal("image/jpeg", anonPhotoResponse.Content.Headers.ContentType?.MediaType);
 
-        // Staff can fetch photo by candidate id
+        // Verify the saved image was resized (<= 600px) and EXIF GPS/camera tags were stripped
+        var downloadedBytes = await anonPhotoResponse.Content.ReadAsByteArrayAsync();
+        using (var loadedImage = SixLabors.ImageSharp.Image.Load(downloadedBytes))
+        {
+            Assert.True(loadedImage.Width <= 600);
+            Assert.True(loadedImage.Height <= 600);
+            Assert.True(loadedImage.Metadata.ExifProfile is null || loadedImage.Metadata.ExifProfile.Values.Count == 0);
+        }
+
+        // 4. Anonymous request WITHOUT token is rejected with 401
+        var anonWithoutTokenResponse = await anonymousClient.GetAsync($"/api/form/{applicationId}/photo");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonWithoutTokenResponse.StatusCode);
+
+        // 5. Anonymous request with invalid/tampered token is rejected with 401
+        var anonInvalidTokenResponse = await anonymousClient.GetAsync($"/api/form/{applicationId}/photo?token=invalid_token");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonInvalidTokenResponse.StatusCode);
+
+        // 6. Staff can fetch photo by candidate id with Bearer auth
         var recruiter = _fixture.CreateClientFor(RoleCode.Recruiter);
         var staffPhotoResponse = await recruiter.GetAsync($"/api/candidate/{candidateId}/photo");
         Assert.Equal(HttpStatusCode.OK, staffPhotoResponse.StatusCode);
         Assert.Equal("image/jpeg", staffPhotoResponse.Content.Headers.ContentType?.MediaType);
 
-        // 3. Replace with PNG
-        using var pngContent = CreatePhotoContent(PngBytes, "new_portrait.png", "image/png");
+        // 7. Candidate details endpoint carries PhotoUrl with candidate token
+        var candidateDetail = await recruiter.GetFromJsonAsync<CandidateBody>($"/api/candidate/{candidateId}");
+        Assert.NotNull(candidateDetail);
+        Assert.NotNull(candidateDetail.PhotoUrl);
+        Assert.Contains($"/api/candidate/{candidateId}/photo?token=", candidateDetail.PhotoUrl);
+
+        // Anonymous client can load candidate photo via candidate token without Authorization header
+        var anonCandidatePhotoResponse = await anonymousClient.GetAsync(candidateDetail.PhotoUrl);
+        Assert.Equal(HttpStatusCode.OK, anonCandidatePhotoResponse.StatusCode);
+        Assert.Equal("image/jpeg", anonCandidatePhotoResponse.Content.Headers.ContentType?.MediaType);
+
+        // 8. Replace with PNG -> re-encoded to JPEG without EXIF
+        var rawPng = CreateValidPngBytes(400, 400);
+        using var pngContent = CreatePhotoContent(rawPng, "new_portrait.png", "image/png");
         var pngUploadResponse = await candidate.PutAsync($"/api/form/{applicationId}/photo", pngContent);
         Assert.Equal(HttpStatusCode.OK, pngUploadResponse.StatusCode);
 
         var getPngResponse = await candidate.GetAsync($"/api/form/{applicationId}/photo");
         Assert.Equal(HttpStatusCode.OK, getPngResponse.StatusCode);
-        Assert.Equal("image/png", getPngResponse.Content.Headers.ContentType?.MediaType);
-        var pngBytesDownloaded = await getPngResponse.Content.ReadAsByteArrayAsync();
-        Assert.Equal(PngBytes, pngBytesDownloaded);
+        Assert.Equal("image/jpeg", getPngResponse.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]
@@ -790,7 +839,8 @@ public sealed class FormTests : IntegrationTest
     {
         var (candidate, applicationId, candidateId) = await SeedCandidateAsync();
 
-        using var jpegContent = CreatePhotoContent(JpegBytes, "portrait.jpg", "image/jpeg");
+        var jpegBytes = CreateValidJpegBytes(200, 200);
+        using var jpegContent = CreatePhotoContent(jpegBytes, "portrait.jpg", "image/jpeg");
         await candidate.PutAsync($"/api/form/{applicationId}/photo", jpegContent);
 
         // Delete photo
@@ -912,9 +962,10 @@ public sealed class FormTests : IntegrationTest
                                         bool Required, string? Institution);
     private sealed record JobBody(int Id, short SortOrder, string CompanyName);
     private sealed record ReviewBody(EducationBody[] Education, JobBody[] Jobs,
-                                     decimal? SalaryExpectation, bool HasPhoto,
+                                     decimal? SalaryExpectation, bool HasPhoto, string? PhotoUrl,
                                      bool ConsentGiven, bool TermsAccepted, string? TermsVersion,
                                      string[] Blockers, bool CanSubmit);
+    private sealed record CandidateBody(int Id, string FullName, string Email, string? PhotoUrl);
     private sealed record TermsBody(short Id, string Version, string Title, string Body, DateTime PublishedAt);
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent);
     private sealed record CreatedBody(int Id, string Message);

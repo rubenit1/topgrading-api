@@ -15,6 +15,7 @@ public sealed record CandidateDto
     public long      OpenCount        { get; init; }
     public DateTime? LastActivityAt   { get; init; }
     public bool      Active           { get; init; }
+    public string?   PhotoUrl         { get; init; }
 }
 
 /// <summary>

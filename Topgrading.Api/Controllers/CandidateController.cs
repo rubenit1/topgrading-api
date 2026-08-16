@@ -25,18 +25,23 @@ public sealed class CandidateController : ApiControllerBase
     private readonly ILogger<CandidateController> _logger;
     private readonly IEmailService _email;
     private readonly IPhotoStorage _storage;
+    private readonly IPhotoTokenService _photoTokens;
+    private readonly IPermissionCacheService _permissionCache;
 
     public CandidateController(CandidateRepo repo, AuthRepo auth, PasswordService passwords,
                                IConfiguration config, ILogger<CandidateController> logger,
-                               IEmailService email, IPhotoStorage storage)
+                               IEmailService email, IPhotoStorage storage,
+                               IPhotoTokenService photoTokens, IPermissionCacheService permissionCache)
     {
-        _repo      = repo;
-        _auth      = auth;
-        _passwords = passwords;
-        _config    = config;
-        _logger    = logger;
-        _email     = email;
-        _storage   = storage;
+        _repo            = repo;
+        _auth            = auth;
+        _passwords       = passwords;
+        _config          = config;
+        _logger          = logger;
+        _email           = email;
+        _storage         = storage;
+        _photoTokens     = photoTokens;
+        _permissionCache = permissionCache;
     }
 
     /// <summary>Search by DPI, e-mail or name — the three things a recruiter has at hand.</summary>
@@ -65,6 +70,13 @@ public sealed class CandidateController : ApiControllerBase
         if (await _repo.GetAsync(id) is not { } candidate)
             return Problem(ErrorCode.NotFound, "Not found");
 
+        var photoPath = await _repo.GetPhotoPathAsync(id);
+        if (!string.IsNullOrEmpty(photoPath))
+        {
+            var token = _photoTokens.GenerateCandidatePhotoToken(id);
+            candidate = candidate with { PhotoUrl = $"/api/candidate/{id}/photo?token={token}" };
+        }
+
         await _auth.WriteAuditAsync(
             CurrentUserId, AuditAction.CandidateViewed, AuditEntity.Candidate, id, ClientIp);
 
@@ -72,11 +84,35 @@ public sealed class CandidateController : ApiControllerBase
     }
 
     /// <summary>
-    /// Serves the candidate's portrait photo to authenticated staff.
+    /// Serves the candidate's portrait photo to authenticated staff or callers with a valid, short-lived signed photo token.
     /// </summary>
-    [HttpGet("{id:int}/photo"), Authorize(Policy = Perm.CandidateRead)]
-    public async Task<IActionResult> GetPhoto(int id)
+    [HttpGet("{id:int}/photo")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetPhoto(int id, [FromQuery] string? token = null)
     {
+        var isAuthorized = false;
+        var actorId = 0;
+
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            if (User.IsInRole(RoleCode.Admin) || await _permissionCache.HasPermissionAsync(CurrentUserId, Perm.CandidateRead))
+            {
+                isAuthorized = true;
+                actorId = CurrentUserId;
+            }
+        }
+
+        if (!isAuthorized && !string.IsNullOrWhiteSpace(token))
+        {
+            if (_photoTokens.ValidateCandidatePhotoToken(id, token))
+            {
+                isAuthorized = true;
+            }
+        }
+
+        if (!isAuthorized)
+            return Problem(ErrorCode.InvalidCredentials, "Unauthorized");
+
         var path = await _repo.GetPhotoPathAsync(id);
         if (path is null)
             return Problem(ErrorCode.NotFound, "Not found");
@@ -85,8 +121,11 @@ public sealed class CandidateController : ApiControllerBase
         if (file is null)
             return Problem(ErrorCode.NotFound, "Not found");
 
-        await _auth.WriteAuditAsync(
-            CurrentUserId, AuditAction.CandidatePhotoViewed, AuditEntity.Candidate, id, ClientIp);
+        if (actorId > 0)
+        {
+            await _auth.WriteAuditAsync(
+                actorId, AuditAction.CandidatePhotoViewed, AuditEntity.Candidate, id, ClientIp);
+        }
 
         return File(file.Value.Stream, file.Value.ContentType);
     }

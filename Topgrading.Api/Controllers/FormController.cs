@@ -23,12 +23,17 @@ public sealed class FormController : ApiControllerBase
     private readonly FormRepo _repo;
     private readonly AuthRepo _auth;
     private readonly IPhotoStorage _storage;
+    private readonly IPhotoTokenService _photoTokens;
+    private readonly IImageProcessor _imageProcessor;
 
-    public FormController(FormRepo repo, AuthRepo auth, IPhotoStorage storage)
+    public FormController(FormRepo repo, AuthRepo auth, IPhotoStorage storage,
+                          IPhotoTokenService photoTokens, IImageProcessor imageProcessor)
     {
-        _repo = repo;
-        _auth = auth;
-        _storage = storage;
+        _repo           = repo;
+        _auth           = auth;
+        _storage        = storage;
+        _photoTokens    = photoTokens;
+        _imageProcessor = imageProcessor;
     }
 
     [HttpGet("applications")]
@@ -52,13 +57,18 @@ public sealed class FormController : ApiControllerBase
         if (!found) return Problem(ErrorCode.NotFound, "Not found");
 
         var (termsAccepted, termsVersion) = await _repo.TermsStatusAsync(applicationId, candidateId);
+        var hasPhoto = await _repo.HasPhotoAsync(candidateId);
+        var photoUrl = hasPhoto
+            ? $"/api/form/{applicationId}/photo?token={_photoTokens.GenerateFormPhotoToken(applicationId)}"
+            : null;
 
         return Ok(new FormReviewDto
         {
             Education         = await _repo.EducationAsync(applicationId, candidateId),
             Jobs              = await _repo.JobsAsync(applicationId, candidateId),
             SalaryExpectation = await _repo.SalaryExpectationAsync(applicationId, candidateId),
-            HasPhoto          = await _repo.HasPhotoAsync(candidateId),
+            HasPhoto          = hasPhoto,
+            PhotoUrl          = photoUrl,
             ConsentGiven      = await _repo.ConsentGivenAsync(applicationId, candidateId),
             TermsAccepted     = termsAccepted,
             TermsVersion      = termsVersion,
@@ -124,10 +134,35 @@ public sealed class FormController : ApiControllerBase
     // ---------------------------------------------------------------- photo
 
     [HttpGet("{applicationId:int}/photo")]
-    public async Task<IActionResult> GetPhoto(int applicationId)
+    [AllowAnonymous]
+    public async Task<IActionResult> GetPhoto(int applicationId, [FromQuery] string? token = null)
     {
-        if (await CandidateIdAsync() is not { } candidateId)
-            return Problem(ErrorCode.NotFound, "Not found");
+        int? candidateId = null;
+
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            candidateId = await CandidateIdAsync();
+            if (candidateId is not null)
+            {
+                var (found, _) = await _repo.ReadableAsync(applicationId, candidateId.Value);
+                if (!found)
+                    return Problem(ErrorCode.NotFound, "Not found");
+            }
+            else if (!string.IsNullOrWhiteSpace(token))
+            {
+                if (!_photoTokens.ValidateFormPhotoToken(applicationId, token))
+                    return Problem(ErrorCode.InvalidCredentials, "Unauthorized");
+            }
+            else
+            {
+                return Problem(ErrorCode.InvalidCredentials, "Unauthorized");
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(token) || !_photoTokens.ValidateFormPhotoToken(applicationId, token))
+                return Problem(ErrorCode.InvalidCredentials, "Unauthorized");
+        }
 
         var path = await _repo.GetPhotoPathAsync(applicationId, candidateId);
         if (path is null)
@@ -151,7 +186,7 @@ public sealed class FormController : ApiControllerBase
             return Problem(ErrorCode.InvalidPayload, "File exceeds maximum allowed size.");
 
         using var stream = file.OpenReadStream();
-        var (isValid, _, extension) = ImageValidator.ValidateImage(stream);
+        var (isValid, _, _) = ImageValidator.ValidateImage(stream);
         if (!isValid)
             return Problem(ErrorCode.InvalidPayload, "Invalid image format. Only JPEG and PNG are accepted.");
 
@@ -163,7 +198,8 @@ public sealed class FormController : ApiControllerBase
         if (!writable) return Problem(ErrorCode.VacancyClosed, "Application is closed or already submitted.");
 
         stream.Position = 0;
-        var relativePath = await _storage.SavePhotoAsync(stream, extension);
+        using var processedStream = await _imageProcessor.ProcessPhotoAsync(stream);
+        var relativePath = await _storage.SavePhotoAsync(processedStream, ".jpg");
 
         var result = await _repo.SavePhotoAsync(applicationId, candidateId, relativePath);
         if (result.Code is { } code)
@@ -180,7 +216,12 @@ public sealed class FormController : ApiControllerBase
         await _auth.WriteAuditAsync(
             CurrentUserId, AuditAction.CandidatePhotoUploaded, AuditEntity.Candidate, candidateId, ClientIp);
 
-        return Ok(new { message = "Photo uploaded successfully." });
+        var token = _photoTokens.GenerateFormPhotoToken(applicationId);
+        return Ok(new
+        {
+            message = "Photo uploaded successfully.",
+            photoUrl = $"/api/form/{applicationId}/photo?token={token}"
+        });
     }
 
     [HttpDelete("{applicationId:int}/photo")]

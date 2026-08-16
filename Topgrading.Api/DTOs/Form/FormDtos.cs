@@ -142,6 +142,7 @@ public sealed record FormReviewDto
     public IReadOnlyList<FormJobDto>       Jobs              { get; init; } = [];
     public decimal?                        SalaryExpectation { get; init; }
     public bool                            HasPhoto          { get; init; }
+    public string?                         PhotoUrl          { get; init; }
     public bool                            ConsentGiven      { get; init; }
     public bool                            TermsAccepted     { get; init; }
     public string?                         TermsVersion      { get; init; }

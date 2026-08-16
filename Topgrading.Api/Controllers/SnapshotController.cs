@@ -23,11 +23,13 @@ public sealed class SnapshotController : ApiControllerBase
 
     private readonly SnapshotRepo _repo;
     private readonly AuthRepo _auth;
+    private readonly IPhotoTokenService _photoTokens;
 
-    public SnapshotController(SnapshotRepo repo, AuthRepo auth)
+    public SnapshotController(SnapshotRepo repo, AuthRepo auth, IPhotoTokenService photoTokens)
     {
-        _repo = repo;
-        _auth = auth;
+        _repo        = repo;
+        _auth        = auth;
+        _photoTokens = photoTokens;
     }
 
     [HttpGet("{applicationId:int}"), Authorize(Policy = Perm.SnapshotRead)]
@@ -35,6 +37,12 @@ public sealed class SnapshotController : ApiControllerBase
     {
         var (header, code) = await _repo.HeaderAsync(applicationId);
         if (header is null) return Problem(code!.Value, "Snapshot unavailable");
+
+        if (header.HasPhoto && header.CandidateId > 0)
+        {
+            var token = _photoTokens.GenerateCandidatePhotoToken(header.CandidateId);
+            header = header with { PhotoUrl = $"/api/candidate/{header.CandidateId}/photo?token={token}" };
+        }
 
         var snapshot = await BuildAsync(header, BusinessClock.Today);
 
@@ -73,6 +81,12 @@ public sealed class SnapshotController : ApiControllerBase
             if (header.VacancyId != vacancyId)
                 return Problem(ErrorCode.BusinessRule, "Mixed comparison",
                     "All compared applications must belong to the same vacancy.");
+
+            if (header.HasPhoto && header.CandidateId > 0)
+            {
+                var token = _photoTokens.GenerateCandidatePhotoToken(header.CandidateId);
+                header = header with { PhotoUrl = $"/api/candidate/{header.CandidateId}/photo?token={token}" };
+            }
 
             loaded.Add((header, await _repo.JobsAsync(applicationId), await _repo.FlagsAsync(applicationId)));
         }

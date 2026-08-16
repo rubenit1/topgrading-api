@@ -45,6 +45,7 @@ public sealed record SnapshotHeaderDto
     public DateTime? DecidedAt         { get; init; }
     public decimal?  SalaryExpectation { get; init; }
     public bool      HasPhoto          { get; init; }
+    public string?   PhotoUrl          { get; init; }
 }
 
 /// <summary>Horizontal axis: years, from the first job to the day of generation.</summary>

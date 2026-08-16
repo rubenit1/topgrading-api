@@ -302,6 +302,8 @@ public sealed class SnapshotTests : IntegrationTest
         var updatedSnapshot = await staff.GetFromJsonAsync<SnapshotBody>($"/api/snapshot/{applicationId}");
         Assert.NotNull(updatedSnapshot);
         Assert.True(updatedSnapshot.Header.HasPhoto);
+        Assert.NotNull(updatedSnapshot.Header.PhotoUrl);
+        Assert.Contains($"/api/candidate/{updatedSnapshot.Header.CandidateId}/photo?token=", updatedSnapshot.Header.PhotoUrl);
     }
 
     [Fact]
@@ -321,7 +323,8 @@ public sealed class SnapshotTests : IntegrationTest
         CompanyBody[] Companies, BlockBody[] Blocks, GapBody[] Gaps, FlagBody[] Flags);
 
     private sealed record HeaderBody(int ApplicationId, int CandidateId, string CandidateName, string ClientName,
-                                     string PositionName, string StatusCode, decimal? SalaryExpectation, bool HasPhoto);
+                                     string PositionName, string StatusCode, decimal? SalaryExpectation, bool HasPhoto,
+                                     string? PhotoUrl);
     private sealed record TimelineBody(DateOnly From, DateOnly To, int[] Years);
     private sealed record SalaryBody(decimal Min, decimal Max, decimal Step, decimal[] Ticks);
     private sealed record CompanyBody(string Letter, string Name);
