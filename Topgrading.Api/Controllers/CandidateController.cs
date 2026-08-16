@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Candidate;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -14,7 +15,7 @@ namespace Topgrading.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize]
 public sealed class CandidateController : ApiControllerBase
 {
     private readonly CandidateRepo _repo;
@@ -39,7 +40,7 @@ public sealed class CandidateController : ApiControllerBase
     }
 
     /// <summary>Search by DPI, e-mail or name — the three things a recruiter has at hand.</summary>
-    [HttpGet]
+    [HttpGet, Authorize(Policy = Perm.CandidateRead)]
     public async Task<ActionResult<IEnumerable<CandidateDto>>> Search(
         [FromQuery] string? q,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
@@ -58,7 +59,7 @@ public sealed class CandidateController : ApiControllerBase
     /// The only place the national id is returned. Opening someone's file is the most direct
     /// access to their PII there is, so it leaves a trace of its own.
     /// </summary>
-    [HttpGet("{id:int}")]
+    [HttpGet("{id:int}"), Authorize(Policy = Perm.CandidateRead)]
     public async Task<ActionResult<CandidateDto>> Get(int id)
     {
         if (await _repo.GetAsync(id) is not { } candidate)
@@ -73,7 +74,7 @@ public sealed class CandidateController : ApiControllerBase
     /// <summary>
     /// Serves the candidate's portrait photo to authenticated staff.
     /// </summary>
-    [HttpGet("{id:int}/photo")]
+    [HttpGet("{id:int}/photo"), Authorize(Policy = Perm.CandidateRead)]
     public async Task<IActionResult> GetPhoto(int id)
     {
         var path = await _repo.GetPhotoPathAsync(id);
@@ -94,7 +95,7 @@ public sealed class CandidateController : ApiControllerBase
     /// Enrolment deliberately leaves the account alone, so this is where a candidate's name or
     /// e-mail changes: it revokes every live session and records the previous address.
     /// </summary>
-    [HttpPut("{id:int}/contact")]
+    [HttpPut("{id:int}/contact"), Authorize(Policy = Perm.CandidateUpdate)]
     public async Task<IActionResult> UpdateContact(int id, [FromBody] UpdateContactDto dto)
     {
         var row = await _repo.UpdateContactAsync(id, dto.FullName, dto.Email, CurrentUserId);
@@ -108,7 +109,7 @@ public sealed class CandidateController : ApiControllerBase
     /// Enrols a candidate in a vacancy, creating the person only if their DPI is new.
     /// A returning candidate keeps the account and the password they already have.
     /// </summary>
-    [HttpPost("enrol")]
+    [HttpPost("enrol"), Authorize(Policy = Perm.CandidateCreate)]
     public async Task<IActionResult> Enrol([FromBody] EnrolCandidateDto dto)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
@@ -146,7 +147,7 @@ public sealed class CandidateController : ApiControllerBase
     /// <summary>
     /// Registers a candidate in the global pool without enrolling them in a vacancy immediately.
     /// </summary>
-    [HttpPost("create")]
+    [HttpPost("create"), Authorize(Policy = Perm.CandidateCreate)]
     public async Task<IActionResult> Create([FromBody] CreateCandidateDto dto)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
@@ -184,7 +185,7 @@ public sealed class CandidateController : ApiControllerBase
     /// Regenerates the password and mails it again. Restricted to candidate accounts by the
     /// SQL function: a recruiter must never be able to reset staff credentials this way.
     /// </summary>
-    [HttpPost("{id:int}/resend-credentials")]
+    [HttpPost("{id:int}/resend-credentials"), Authorize(Policy = Perm.CandidateCreate)]
     public async Task<IActionResult> ResendCredentials(int id)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);

@@ -95,12 +95,20 @@ public sealed class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
     public HttpClient CreateAnonymousClient() => CreateClient();
 
     /// <summary>Client carrying a valid token for the given role.</summary>
-    public HttpClient CreateClientFor(string roleCode, int userId = 1, bool passwordChangeRequired = false)
+    public HttpClient CreateClientFor(string roleCode, int? userId = null, bool passwordChangeRequired = false)
     {
+        var resolvedUserId = userId ?? roleCode switch
+        {
+            RoleCode.Admin => 1,
+            RoleCode.Recruiter => 2,
+            RoleCode.Candidate => 3,
+            _ => 1
+        };
+
         var client = CreateClient();
         client.DefaultRequestHeaders.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue(
-                "Bearer", IssueToken(roleCode, userId, passwordChangeRequired));
+                "Bearer", IssueToken(roleCode, resolvedUserId, passwordChangeRequired));
         return client;
     }
 
@@ -146,6 +154,18 @@ public sealed class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             await using var command = new NpgsqlCommand(await File.ReadAllTextAsync(file), connection);
             await command.ExecuteNonQueryAsync();
         }
+
+        // Seed default fixture users for tests calling CreateClientFor without explicit SeedUserAsync
+        await using var seedCmd = new NpgsqlCommand(
+            @"INSERT INTO app_user (id, full_name, email, password_hash, role_id)
+              OVERRIDING SYSTEM VALUE
+              VALUES
+                (1, 'Fixture Admin', 'admin@fixture.test', 'x', (SELECT id FROM role WHERE code = 'ADMIN')),
+                (2, 'Fixture Recruiter', 'recruiter@fixture.test', 'x', (SELECT id FROM role WHERE code = 'RECRUITER')),
+                (3, 'Fixture Candidate', 'candidate@fixture.test', 'x', (SELECT id FROM role WHERE code = 'CANDIDATE'))
+              ON CONFLICT (id) DO NOTHING;
+              SELECT setval(pg_get_serial_sequence('app_user', 'id'), (SELECT COALESCE(MAX(id), 1) FROM app_user));", connection);
+        await seedCmd.ExecuteNonQueryAsync();
     }
 
     /// <summary>Versioned scripts first (V001, V002, …), then repeatable ones (R__…).</summary>

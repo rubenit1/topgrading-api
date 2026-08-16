@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Application;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -13,7 +14,7 @@ namespace Topgrading.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize]
 public sealed class ApplicationController : ApiControllerBase
 {
     private readonly ApplicationRepo _repo;
@@ -25,7 +26,7 @@ public sealed class ApplicationController : ApiControllerBase
         _auth = auth;
     }
 
-    [HttpGet]
+    [HttpGet, Authorize(Policy = Perm.ApplicationRead)]
     public async Task<ActionResult<IEnumerable<ApplicationDto>>> List(
         [FromQuery] int? candidateId, [FromQuery] int? vacancyId, [FromQuery] string? statusCode,
         [FromQuery] int? recruiterId, [FromQuery] bool? submitted,
@@ -33,7 +34,7 @@ public sealed class ApplicationController : ApiControllerBase
         [FromQuery, Range(1, 100)] int pageSize = 20)
         => Ok(await _repo.ListApplicationsAsync(candidateId, vacancyId, statusCode, recruiterId, submitted, page, pageSize));
 
-    [HttpGet("{id:int}")]
+    [HttpGet("{id:int}"), Authorize(Policy = Perm.ApplicationRead)]
     public async Task<ActionResult<ApplicationDto>> Get(int id)
     {
         if (await _repo.GetApplicationAsync(id) is not { } application)
@@ -49,7 +50,7 @@ public sealed class ApplicationController : ApiControllerBase
     /// Moves the process forward. The early states belong to the candidate's own progress and
     /// are refused here — a COMPLETED application set by hand would have no submission behind it.
     /// </summary>
-    [HttpPut("{id:int}/status")]
+    [HttpPut("{id:int}/status"), Authorize(Policy = Perm.ApplicationStageUpdate)]
     public async Task<IActionResult> ChangeStatus(
         int id, [FromBody] ChangeApplicationStatusDto dto)
     {

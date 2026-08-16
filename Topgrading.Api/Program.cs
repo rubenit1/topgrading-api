@@ -1,9 +1,11 @@
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
+using Topgrading.Api.Authorization;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Middleware;
 using Topgrading.Api.Repositories;
@@ -78,9 +80,13 @@ builder.Services
     });
 
 // ---------------------------------------------------------------- authorization
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+builder.Services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+
 builder.Services.AddAuthorizationBuilder()
     // Deny by default: anything without an explicit policy still demands a valid token.
-    .SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build())
     .AddPolicy(AuthPolicy.AdminOnly,     p => p.RequireRole(RoleCode.Admin))
@@ -173,6 +179,8 @@ builder.Services.AddScoped<EvaluationRepo>();
 builder.Services.AddScoped<SnapshotRepo>();
 builder.Services.AddScoped<DashboardRepo>();
 builder.Services.AddScoped<ReportRepo>();
+builder.Services.AddScoped<PermissionRepo>();
+builder.Services.AddScoped<IPermissionCacheService, PermissionCacheService>();
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();

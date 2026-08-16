@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Dashboard;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -13,7 +14,7 @@ namespace Topgrading.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize(Policy = Perm.VacancyRead)]
 public sealed class DashboardController : ApiControllerBase
 {
     private readonly DashboardRepo _repo;

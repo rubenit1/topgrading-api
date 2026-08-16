@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.PositionTemplate;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -7,13 +8,11 @@ using Topgrading.Api.Repositories;
 namespace Topgrading.Api.Controllers;
 
 /// <summary>
-/// The three position templates that preload competencies into a vacancy. They are fixed
-/// business categories, so there is no create or delete — only renaming and setting their
-/// competency list.
+/// The three position templates that preload competencies into a vacancy.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize]
 public sealed class PositionTemplateController : ApiControllerBase
 {
     private readonly CatalogRepo _catalog;
@@ -25,21 +24,21 @@ public sealed class PositionTemplateController : ApiControllerBase
         _auth    = auth;
     }
 
-    [HttpGet]
+    [HttpGet, Authorize(Policy = Perm.CatalogRead)]
     public async Task<ActionResult<IEnumerable<PositionTemplateDto>>> List()
         => Ok(await _catalog.ListTemplatesAsync());
 
-    [HttpGet("{id:int}")]
+    [HttpGet("{id:int}"), Authorize(Policy = Perm.CatalogRead)]
     public async Task<ActionResult<PositionTemplateDto>> Get(short id)
         => await _catalog.GetTemplateAsync(id) is { } template
             ? Ok(template)
             : Problem(ErrorCode.NotFound, "Not found");
 
-    [HttpGet("{id:int}/competencies")]
+    [HttpGet("{id:int}/competencies"), Authorize(Policy = Perm.CatalogRead)]
     public async Task<ActionResult<IEnumerable<TemplateCompetencyDto>>> Competencies(short id)
         => Ok(await _catalog.ListTemplateCompetenciesAsync(id));
 
-    [HttpPut("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpPut("{id:int}"), Authorize(Policy = Perm.CatalogManage)]
     public async Task<IActionResult> Rename(short id, [FromBody] PositionTemplateUpdateDto dto)
     {
         var result = await _catalog.RenameTemplateAsync(id, dto.Name, CurrentUserId);
@@ -52,10 +51,9 @@ public sealed class PositionTemplateController : ApiControllerBase
     }
 
     /// <summary>
-    /// Replaces the whole set. Vacancies created earlier keep the competencies they copied —
-    /// changing a template must never rewrite an evaluation already under way.
+    /// Replaces the whole set. Vacancies created earlier keep the competencies they copied.
     /// </summary>
-    [HttpPut("{id:int}/competencies"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpPut("{id:int}/competencies"), Authorize(Policy = Perm.CatalogManage)]
     public async Task<IActionResult> SetCompetencies(
         short id, [FromBody] SetTemplateCompetenciesDto dto)
     {

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Snapshot;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -10,16 +11,10 @@ namespace Topgrading.Api.Controllers;
 /// <summary>
 /// The Snapshot: one page summarising a career — salary by position, how each supervisor rated
 /// them, why they left and how long they stayed.
-///
-/// The API answers data, not an image. The SVG is drawn in the browser and the PDF is that same
-/// page printed server-side, so there is one drawing implementation rather than two that drift.
-///
-/// It is also the most sensitive read in the system — the whole employment history of a person,
-/// in the form that gets emailed to a client company — so every generation leaves a trace.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize]
 public sealed class SnapshotController : ApiControllerBase
 {
     /// <summary>What fits on one comparison sheet, and what the owner asked for: two or three.</summary>
@@ -35,7 +30,7 @@ public sealed class SnapshotController : ApiControllerBase
         _auth = auth;
     }
 
-    [HttpGet("{applicationId:int}")]
+    [HttpGet("{applicationId:int}"), Authorize(Policy = Perm.SnapshotRead)]
     public async Task<ActionResult<SnapshotDto>> Get(int applicationId)
     {
         var (header, code) = await _repo.HeaderAsync(applicationId);
@@ -55,7 +50,7 @@ public sealed class SnapshotController : ApiControllerBase
     /// for by name: handing a client the comparison of a shortlist rather than three pages they
     /// have to line up themselves.
     /// </summary>
-    [HttpGet("compare")]
+    [HttpGet("compare"), Authorize(Policy = Perm.SnapshotRead)]
     public async Task<ActionResult<SnapshotComparisonDto>> Compare([FromQuery] string ids)
     {
         if (!TryParseIds(ids, out var applicationIds))

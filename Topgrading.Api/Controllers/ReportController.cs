@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Report;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -10,7 +11,7 @@ namespace Topgrading.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize(Policy = Perm.ReportRead)]
 public sealed class ReportController(ReportRepo repo) : ControllerBase
 {
     [HttpGet("client")]

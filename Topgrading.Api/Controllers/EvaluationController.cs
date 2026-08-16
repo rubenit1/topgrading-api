@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Evaluation;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -15,7 +16,7 @@ namespace Topgrading.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/application/{applicationId:int}/evaluation")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize]
 public sealed class EvaluationController : ApiControllerBase
 {
     private readonly EvaluationRepo _repo;
@@ -33,7 +34,7 @@ public sealed class EvaluationController : ApiControllerBase
     /// Headline numbers. The average is a guide, never a verdict: the platform does not label
     /// anyone A/B/C, and this is deliberately the only aggregate it computes.
     /// </summary>
-    [HttpGet]
+    [HttpGet, Authorize(Policy = Perm.EvaluationRead)]
     public async Task<ActionResult<EvaluationSummaryDto>> Summary(int applicationId)
         => await _repo.SummaryAsync(applicationId) is { } summary
             ? Ok(summary)
@@ -43,7 +44,7 @@ public sealed class EvaluationController : ApiControllerBase
     /// Carries what the ex-supervisors said about the candidate — people who never consented to
     /// being in this system — so opening it leaves a trace of its own.
     /// </summary>
-    [HttpGet("interviews")]
+    [HttpGet("interviews"), Authorize(Policy = Perm.EvaluationRead)]
     public async Task<ActionResult<IEnumerable<InterviewDto>>> Interviews(int applicationId)
     {
         if (!await _repo.ExistsAsync(applicationId)) return Problem(ErrorCode.NotFound, "Not found");
@@ -59,19 +60,19 @@ public sealed class EvaluationController : ApiControllerBase
     /// Every competency the vacancy evaluates, scored or not, so the form shows the whole list
     /// from the start instead of growing as the recruiter works.
     /// </summary>
-    [HttpGet("scores")]
+    [HttpGet("scores"), Authorize(Policy = Perm.EvaluationRead)]
     public async Task<ActionResult<IEnumerable<CompetencyScoreDto>>> Scores(int applicationId)
         => await _repo.ExistsAsync(applicationId)
             ? Ok(await _repo.ScoresAsync(applicationId))
             : Problem(ErrorCode.NotFound, "Not found");
 
-    [HttpGet("answers")]
+    [HttpGet("answers"), Authorize(Policy = Perm.EvaluationRead)]
     public async Task<ActionResult<IEnumerable<CompetencyAnswerDto>>> Answers(int applicationId)
         => await _repo.ExistsAsync(applicationId)
             ? Ok(await _repo.AnswersAsync(applicationId))
             : Problem(ErrorCode.NotFound, "Not found");
 
-    [HttpGet("culture")]
+    [HttpGet("culture"), Authorize(Policy = Perm.EvaluationRead)]
     public async Task<ActionResult<IEnumerable<CultureAnswerDto>>> Culture(int applicationId)
         => await _repo.ExistsAsync(applicationId)
             ? Ok(await _repo.CultureAnswersAsync(applicationId))
@@ -80,7 +81,7 @@ public sealed class EvaluationController : ApiControllerBase
     /// <summary>
     /// Reference checks (TORC) recorded by the recruiter for each job in the application.
     /// </summary>
-    [HttpGet("reference-checks")]
+    [HttpGet("reference-checks"), Authorize(Policy = Perm.EvaluationRead)]
     public async Task<ActionResult<IEnumerable<ReferenceCheckDto>>> ReferenceChecks(int applicationId)
         => await _repo.ExistsAsync(applicationId)
             ? Ok(await _repo.ReferenceChecksAsync(applicationId))
@@ -91,7 +92,7 @@ public sealed class EvaluationController : ApiControllerBase
     /// <summary>
     /// Records the reference check call outcome, verified rating, verified position and notes.
     /// </summary>
-    [HttpPut("reference-checks/{jobId:int}")]
+    [HttpPut("reference-checks/{jobId:int}"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> SaveReferenceCheck(
         int applicationId, int jobId, [FromBody] SaveReferenceCheckDto dto)
     {
@@ -108,7 +109,7 @@ public sealed class EvaluationController : ApiControllerBase
     /// The CIDS findings for one job: successes, failures, what the supervisor was like, and
     /// the reason the interview uncovered — which may differ from the one the candidate declared.
     /// </summary>
-    [HttpPut("interviews/{jobId:int}")]
+    [HttpPut("interviews/{jobId:int}"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> SaveInterview(
         int applicationId, int jobId, [FromBody] SaveInterviewDto dto)
     {
@@ -121,7 +122,7 @@ public sealed class EvaluationController : ApiControllerBase
         return Ok(new { message = result.Message });
     }
 
-    [HttpPut("scores")]
+    [HttpPut("scores"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> SetScores(int applicationId, [FromBody] SetScoresDto dto)
     {
         var (result, scored) = await _repo.SetScoresAsync(applicationId, dto.Scores, CurrentUserId);
@@ -133,7 +134,7 @@ public sealed class EvaluationController : ApiControllerBase
         return Ok(new { message = result.Message, scored });
     }
 
-    [HttpPut("answers")]
+    [HttpPut("answers"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> SetAnswers(int applicationId, [FromBody] SetAnswersDto dto)
     {
         var result = await _repo.SetAnswersAsync(applicationId, dto.Answers, CurrentUserId);
@@ -145,7 +146,7 @@ public sealed class EvaluationController : ApiControllerBase
         return Ok(new { message = result.Message });
     }
 
-    [HttpPut("culture")]
+    [HttpPut("culture"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> SetCultureAnswers(
         int applicationId, [FromBody] SetCultureAnswersDto dto)
     {
@@ -159,7 +160,7 @@ public sealed class EvaluationController : ApiControllerBase
         return Ok(new { message = result.Message });
     }
 
-    [HttpPut("exam")]
+    [HttpPut("exam"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> SaveExam(int applicationId, [FromBody] SaveExamDto dto)
     {
         var result = await _repo.SaveExamAsync(applicationId, dto.ExamScore, CurrentUserId);
@@ -175,7 +176,7 @@ public sealed class EvaluationController : ApiControllerBase
     /// Closes the process. The written reason is mandatory because the platform never labels
     /// anyone A/B/C — it is the only record of why the decision went the way it did.
     /// </summary>
-    [HttpPost("decision")]
+    [HttpPost("decision"), Authorize(Policy = Perm.EvaluationSave)]
     public async Task<IActionResult> Decide(int applicationId, [FromBody] DecideDto dto)
     {
         var result = await _repo.DecideAsync(

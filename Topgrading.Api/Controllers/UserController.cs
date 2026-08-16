@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.User;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -8,12 +9,7 @@ using Topgrading.Api.Services;
 namespace Topgrading.Api.Controllers;
 
 /// <summary>
-/// Internal staff accounts. Candidates are created through the candidate flow.
-///
-/// The policy is declared on every action instead of on the class, because a class-level
-/// [Authorize] and a method-level one are ANDed, never overridden: with AdminOnly on the class
-/// there is no way to open a single read to the rest of the staff. Everything here is AdminOnly
-/// except the recruiter name list, and a new action without an explicit policy is a review finding.
+/// Internal staff accounts and granular permission management.
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
@@ -21,17 +17,22 @@ namespace Topgrading.Api.Controllers;
 public sealed class UserController : ApiControllerBase
 {
     private readonly AppUserRepo _users;
+    private readonly PermissionRepo _perms;
+    private readonly IPermissionCacheService _permCache;
     private readonly AuthRepo _auth;
     private readonly PasswordService _passwords;
     private readonly IConfiguration _config;
     private readonly ILogger<UserController> _logger;
     private readonly IEmailService _email;
 
-    public UserController(AppUserRepo users, AuthRepo auth, PasswordService passwords,
+    public UserController(AppUserRepo users, PermissionRepo perms, IPermissionCacheService permCache,
+                          AuthRepo auth, PasswordService passwords,
                           IConfiguration config, ILogger<UserController> logger,
                           IEmailService email)
     {
         _users     = users;
+        _perms     = perms;
+        _permCache = permCache;
         _auth      = auth;
         _passwords = passwords;
         _config    = config;
@@ -39,27 +40,39 @@ public sealed class UserController : ApiControllerBase
         _email     = email;
     }
 
-    [HttpGet, Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpGet, Authorize(Policy = Perm.UserRead)]
     public async Task<ActionResult<IEnumerable<UserDto>>> List([FromQuery] string? roleCode)
         => Ok(await _users.ListAsync(roleCode));
 
     /// <summary>
-    /// Los nombres de las reclutadoras, para asignar una vacante. Es la única lectura de esta
-    /// clase abierta a todo el staff: una reclutadora tiene que poder crear un proceso y decir
-    /// quién lo lleva sin depender de que un Admin esté disponible. Devuelve id y nombre y nada
-    /// más — el expediente de la cuenta sigue siendo de administración.
+    /// Los nombres de las reclutadoras, para asignar una vacante. Proyecta sólo id y nombre.
     /// </summary>
-    [HttpGet("recruiters"), Authorize(Policy = AuthPolicy.Staff)]
+    [HttpGet("recruiters"), Authorize(Policy = Perm.VacancyRead)]
     public async Task<ActionResult<IEnumerable<StaffOptionDto>>> Recruiters()
         => Ok(await _users.ListRecruiterOptionsAsync());
 
-    [HttpGet("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpGet("{id:int}"), Authorize(Policy = Perm.UserRead)]
     public async Task<ActionResult<UserDto>> Get(int id)
         => await _users.GetAsync(id) is { } user
             ? Ok(user)
             : Problem(ErrorCode.NotFound, "Not found");
 
-    [HttpPost, Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpGet("{id:int}/permissions"), Authorize(Policy = Perm.UserRead)]
+    public async Task<ActionResult<IReadOnlyList<PermissionMatrixItemDto>>> GetPermissions(int id)
+        => Ok(await _perms.GetPermissionsMatrixAsync(id));
+
+    [HttpPut("{id:int}/permissions"), Authorize(Policy = Perm.PermissionManage)]
+    public async Task<IActionResult> SavePermissions(int id, [FromBody] SaveUserPermissionsDto dto)
+    {
+        var result = await _perms.SavePermissionsAsync(id, CurrentUserId, dto.Overrides ?? []);
+        if (!Succeeded(result)) return Problem(result);
+
+        _permCache.InvalidateUserPermissions(id);
+
+        return Ok(new { message = result.Message });
+    }
+
+    [HttpPost, Authorize(Policy = Perm.UserManage)]
     public async Task<IActionResult> Create([FromBody] UserCreateDto dto)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
@@ -85,7 +98,7 @@ public sealed class UserController : ApiControllerBase
         return CreatedAtAction(nameof(Get), new { id }, new { id, message = result.Message });
     }
 
-    [HttpPut("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpPut("{id:int}"), Authorize(Policy = Perm.UserManage)]
     public async Task<IActionResult> Update(int id, [FromBody] UserUpdateDto dto)
     {
         // Changing your own role is how a sole admin demotes themselves and locks everyone out
@@ -96,12 +109,14 @@ public sealed class UserController : ApiControllerBase
         var result = await _users.UpdateAsync(id, dto.FullName, dto.Email, dto.RoleCode, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
 
+        _permCache.InvalidateUserPermissions(id);
+
         await _auth.WriteAuditAsync(CurrentUserId, AuditAction.UserUpdated, AuditEntity.AppUser, id, ClientIp);
 
         return Ok(new { message = result.Message });
     }
 
-    [HttpDelete("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpDelete("{id:int}"), Authorize(Policy = Perm.UserManage)]
     public async Task<IActionResult> Deactivate(int id)
     {
         // Locking yourself out of the only admin account is not a recoverable mistake.
@@ -110,6 +125,8 @@ public sealed class UserController : ApiControllerBase
 
         var result = await _users.DeactivateAsync(id, CurrentUserId);
         if (!Succeeded(result)) return Problem(result);
+
+        _permCache.InvalidateUserPermissions(id);
 
         await _auth.WriteAuditAsync(CurrentUserId, AuditAction.UserDeactivated, AuditEntity.AppUser, id, ClientIp);
 
@@ -120,7 +137,7 @@ public sealed class UserController : ApiControllerBase
     /// Admin-initiated reset for any account, staff included. Generates a password directly
     /// instead of a reset link, so there is nothing to intercept.
     /// </summary>
-    [HttpPost("{id:int}/reset-password"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    [HttpPost("{id:int}/reset-password"), Authorize(Policy = Perm.UserManage)]
     public async Task<IActionResult> ResetPassword(int id)
     {
         var credential = _passwords.GenerateCredential(GeneratedPasswordLifetime);
@@ -130,7 +147,6 @@ public sealed class UserController : ApiControllerBase
 
         if (!Succeeded(result)) return Problem(result);
 
-        // TODO(mail): deliver credential.Plain by e-mail. Never returned, never logged.
         await _auth.WriteAuditAsync(
             CurrentUserId, AuditAction.PasswordResetByAdmin, AuditEntity.AppUser, id, ClientIp);
 

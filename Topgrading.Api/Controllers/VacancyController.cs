@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.Vacancy;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -13,7 +14,7 @@ namespace Topgrading.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Policy = AuthPolicy.Staff)]
+[Authorize]
 public sealed class VacancyController : ApiControllerBase
 {
     private readonly VacancyRepo _repo;
@@ -25,25 +26,21 @@ public sealed class VacancyController : ApiControllerBase
         _auth = auth;
     }
 
-    [HttpGet]
+    [HttpGet, Authorize(Policy = Perm.VacancyRead)]
     public async Task<ActionResult<IEnumerable<VacancyDto>>> List(
         [FromQuery] int? clientId, [FromQuery] int? recruiterId,
-        // Se llama `open` y no `onlyOpen` porque es lo que el frontend manda desde siempre. Mientras
-        // el nombre no coincidió, ASP.NET descartó el parámetro sin decir nada y toda la lista salía
-        // sin filtrar: las tres pestañas mostraban lo mismo. Un parámetro de consulta que no liga no
-        // rompe nada, y por eso hay que probarlo.
         [FromQuery] bool? open = null,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
         => Ok(await _repo.ListVacanciesAsync(clientId, recruiterId, open, page, pageSize));
 
-    [HttpGet("{id:int}")]
+    [HttpGet("{id:int}"), Authorize(Policy = Perm.VacancyRead)]
     public async Task<ActionResult<VacancyDto>> Get(int id)
         => await _repo.GetVacancyAsync(id) is { } vacancy
             ? Ok(vacancy)
             : Problem(ErrorCode.NotFound, "Not found");
 
-    [HttpPost]
+    [HttpPost, Authorize(Policy = Perm.VacancyCreate)]
     public async Task<IActionResult> Create([FromBody] VacancyCreateDto dto)
     {
         var (result, id) = await _repo.CreateVacancyAsync(dto, CurrentUserId);
@@ -55,7 +52,7 @@ public sealed class VacancyController : ApiControllerBase
         return CreatedAtAction(nameof(Get), new { id }, new { id, message = result.Message });
     }
 
-    [HttpPut("{id:int}")]
+    [HttpPut("{id:int}"), Authorize(Policy = Perm.VacancyUpdate)]
     public async Task<IActionResult> Update(int id, [FromBody] VacancyUpdateDto dto)
     {
         var result = await _repo.UpdateVacancyAsync(id, dto, CurrentUserId);
@@ -71,7 +68,7 @@ public sealed class VacancyController : ApiControllerBase
     /// Closing is the normal end of a process and keeps everything readable. Deactivating is
     /// only for a vacancy created by mistake, and the function refuses it once applications exist.
     /// </summary>
-    [HttpPut("{id:int}/open")]
+    [HttpPut("{id:int}/open"), Authorize(Policy = Perm.VacancyUpdate)]
     public async Task<IActionResult> SetOpen(int id, [FromBody] VacancyOpenDto dto)
     {
         var result = await _repo.SetVacancyOpenAsync(id, dto.Open!.Value, CurrentUserId);
@@ -85,8 +82,8 @@ public sealed class VacancyController : ApiControllerBase
         return Ok(new { message = result.Message });
     }
 
-    /// <summary>AdminOnly: closing is the reversible end of a process, this is not.</summary>
-    [HttpDelete("{id:int}"), Authorize(Policy = AuthPolicy.AdminOnly)]
+    /// <summary>Deleting a vacancy is a high-privilege action.</summary>
+    [HttpDelete("{id:int}"), Authorize(Policy = Perm.VacancyDelete)]
     public async Task<IActionResult> Deactivate(int id)
     {
         var result = await _repo.DeactivateVacancyAsync(id, CurrentUserId);
@@ -100,7 +97,7 @@ public sealed class VacancyController : ApiControllerBase
 
     // ---------------------------------------------------------------- what it evaluates
 
-    [HttpGet("{id:int}/competencies")]
+    [HttpGet("{id:int}/competencies"), Authorize(Policy = Perm.VacancyRead)]
     public async Task<ActionResult<IEnumerable<VacancyCompetencyDto>>> Competencies(int id)
         => Ok(await _repo.ListVacancyCompetenciesAsync(id));
 
@@ -108,7 +105,7 @@ public sealed class VacancyController : ApiControllerBase
     /// Replaces the set. A competency that already carries a score cannot be dropped — that
     /// would silently delete an evaluation the recruiter recorded.
     /// </summary>
-    [HttpPut("{id:int}/competencies")]
+    [HttpPut("{id:int}/competencies"), Authorize(Policy = Perm.VacancyUpdate)]
     public async Task<IActionResult> SetCompetencies(
         int id, [FromBody] SetVacancyCompetenciesDto dto)
     {
@@ -121,12 +118,12 @@ public sealed class VacancyController : ApiControllerBase
         return Ok(new { message = result.Message });
     }
 
-    [HttpGet("{id:int}/culturequestions")]
+    [HttpGet("{id:int}/culturequestions"), Authorize(Policy = Perm.VacancyRead)]
     public async Task<ActionResult<IEnumerable<CultureQuestionDto>>> CultureQuestions(int id)
         => Ok(await _repo.ListCultureQuestionsAsync(id));
 
     /// <summary>Up to three, and frozen once a candidate has answered them.</summary>
-    [HttpPut("{id:int}/culturequestions")]
+    [HttpPut("{id:int}/culturequestions"), Authorize(Policy = Perm.VacancyUpdate)]
     public async Task<IActionResult> SetCultureQuestions(
         int id, [FromBody] SetCultureQuestionsDto dto)
     {
