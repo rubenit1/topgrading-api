@@ -149,12 +149,20 @@ public sealed class FormRepo
             new { applicationId, candidateId });
     }
 
-    public async Task<ProcMsg> AcceptConsentAsync(int applicationId, int candidateId)
+    public async Task<TermsVersionDto?> GetCurrentTermsAsync()
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<TermsVersionDto>(
+            "SELECT * FROM fn_form_get_current_terms()");
+    }
+
+    public async Task<ProcMsg> AcceptConsentAsync(
+        int applicationId, int candidateId, short? termsVersionId = null)
     {
         using var conn = Open();
         return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
-            "SELECT * FROM fn_form_accept_consent(@applicationId, @candidateId)",
-            new { applicationId, candidateId }))!;
+            "SELECT * FROM fn_form_accept_consent(@applicationId, @candidateId, @termsVersionId)",
+            new { applicationId, candidateId, termsVersionId }))!;
     }
 
     public async Task<bool> ConsentGivenAsync(int applicationId, int candidateId)
@@ -165,6 +173,22 @@ public sealed class FormRepo
                WHERE id = @applicationId AND candidate_id = @candidateId AND active",
             new { applicationId, candidateId });
     }
+
+    public async Task<(bool TermsAccepted, string? TermsVersion)> TermsStatusAsync(int applicationId, int candidateId)
+    {
+        using var conn = Open();
+        var row = await conn.QueryFirstOrDefaultAsync<TermsStatusRow>(
+            @"SELECT (a.terms_version_id IS NOT NULL AND a.terms_accepted_at IS NOT NULL) AS Accepted,
+                     t.version AS Version
+                FROM application a
+                LEFT JOIN terms_version t ON t.id = a.terms_version_id
+               WHERE a.id = @applicationId AND a.candidate_id = @candidateId AND a.active",
+            new { applicationId, candidateId });
+
+        return (row?.Accepted ?? false, row?.Version);
+    }
+
+    private sealed record TermsStatusRow(bool Accepted, string? Version);
 
     public async Task<SavePhotoResultRow> SavePhotoAsync(int applicationId, int candidateId, string photoPath)
     {

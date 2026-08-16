@@ -272,7 +272,7 @@ public sealed class FormTests : IntegrationTest
         var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
 
         Assert.False(review!.CanSubmit);
-        Assert.Equal(3, review.Blockers.Length);   // no jobs, required level missing, no consent
+        Assert.Equal(4, review.Blockers.Length);   // no jobs, required level missing, no consent, no terms
     }
 
     [Fact]
@@ -821,6 +821,87 @@ public sealed class FormTests : IntegrationTest
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Current_terms_returns_version_1_0_with_placeholders()
+    {
+        var (client, _, _) = await SeedCandidateAsync();
+
+        var terms = await client.GetFromJsonAsync<TermsBody>("/api/form/terms/current");
+        Assert.NotNull(terms);
+        Assert.Contains("1.", terms.Version);
+        Assert.Equal("Términos, condiciones y aviso de privacidad", terms.Title);
+        Assert.Contains("[PLAZO]", terms.Body);
+        Assert.Contains("[CORREO DE CONTACTO]", terms.Body);
+    }
+
+    [Fact]
+    public async Task Application_cannot_be_submitted_without_terms_and_consent()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, ValidJob());
+        var education = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId = await RequiredLevelIdAsync(),
+            institution = "USAC", programName = "Perito Contador"
+        });
+        Assert.Equal(HttpStatusCode.OK, education.StatusCode);
+
+        // Before accepting consent & terms, review shows blockers and submit returns 422
+        var reviewBefore = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(reviewBefore);
+        Assert.False(reviewBefore.ConsentGiven);
+        Assert.False(reviewBefore.TermsAccepted);
+        Assert.False(reviewBefore.CanSubmit);
+        Assert.Contains(reviewBefore.Blockers, b => b.Contains("consent") || b.Contains("terms"));
+
+        var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);
+
+        // Accepting consent and terms clears blockers and allows submission
+        var consent = await client.PostAsync($"/api/form/{applicationId}/consent", content: null);
+        Assert.Equal(HttpStatusCode.OK, consent.StatusCode);
+
+        var reviewAfter = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(reviewAfter);
+        Assert.True(reviewAfter.ConsentGiven);
+        Assert.True(reviewAfter.TermsAccepted);
+        Assert.NotNull(reviewAfter.TermsVersion);
+        Assert.True(reviewAfter.CanSubmit);
+
+        var submitSuccess = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.OK, submitSuccess.StatusCode);
+    }
+
+    [Fact]
+    public async Task Publishing_new_terms_version_does_not_alter_accepted_terms_of_past_applications()
+    {
+        var (client, applicationId, _) = await CompleteFormAsync();
+
+        var initialReview = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(initialReview);
+        Assert.True(initialReview.TermsAccepted);
+        var initialVersion = initialReview.TermsVersion;
+
+        try
+        {
+            var newVersion = $"99.{Guid.NewGuid():N}"[..6];
+            await ExecuteAsync(
+                @"INSERT INTO terms_version (version, title, body, active)
+                  VALUES (@newVersion, 'Términos Futuros', 'Texto actualizado', true)",
+                new { newVersion });
+
+            // Past application must still record having accepted its original version
+            var postUpdateReview = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+            Assert.NotNull(postUpdateReview);
+            Assert.True(postUpdateReview.TermsAccepted);
+            Assert.Equal(initialVersion, postUpdateReview.TermsVersion);
+        }
+        finally
+        {
+            await ExecuteAsync("DELETE FROM terms_version WHERE version NOT IN ('1.0')");
+        }
+    }
+
     private sealed record SaveJobBody(
         string CompanyName, string PositionName, DateOnly StartDate, DateOnly? EndDate,
         decimal MonthlySalary, string LeavingReasonCode, string SupervisorRatingCode,
@@ -832,7 +913,9 @@ public sealed class FormTests : IntegrationTest
     private sealed record JobBody(int Id, short SortOrder, string CompanyName);
     private sealed record ReviewBody(EducationBody[] Education, JobBody[] Jobs,
                                      decimal? SalaryExpectation, bool HasPhoto,
-                                     bool ConsentGiven, string[] Blockers, bool CanSubmit);
+                                     bool ConsentGiven, bool TermsAccepted, string? TermsVersion,
+                                     string[] Blockers, bool CanSubmit);
+    private sealed record TermsBody(short Id, string Version, string Title, string Body, DateTime PublishedAt);
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent);
     private sealed record CreatedBody(int Id, string Message);
 }

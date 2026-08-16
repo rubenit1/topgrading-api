@@ -304,6 +304,18 @@ public sealed class SnapshotTests : IntegrationTest
         Assert.True(updatedSnapshot.Header.HasPhoto);
     }
 
+    [Fact]
+    public async Task Snapshot_never_exposes_national_id_or_dpi()
+    {
+        var (staff, applicationId) = await SeedAsync();
+        var rawJson = await staff.GetStringAsync($"/api/snapshot/{applicationId}");
+
+        // DPI or national id must not appear anywhere in the client-facing snapshot payload
+        Assert.DoesNotContain("dpi", rawJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("nationalId", rawJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("national_id", rawJson, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed record SnapshotBody(
         HeaderBody Header, DateOnly GeneratedOn, TimelineBody Timeline, SalaryBody Salary,
         CompanyBody[] Companies, BlockBody[] Blocks, GapBody[] Gaps, FlagBody[] Flags);

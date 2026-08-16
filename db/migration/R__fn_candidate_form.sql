@@ -355,17 +355,40 @@ BEGIN
 END;
 $$;
 
--- ---------------------------------------------------------------- consent
+-- ---------------------------------------------------------------- terms and conditions
+CREATE OR REPLACE FUNCTION fn_form_get_current_terms()
+RETURNS TABLE (
+    id           smallint,
+    version      varchar,
+    title        varchar,
+    body         text,
+    published_at timestamptz
+)
+LANGUAGE sql
+AS $$
+    SELECT id, version, title, body, published_at
+      FROM terms_version
+     WHERE active
+     ORDER BY id DESC
+     LIMIT 1;
+$$;
+
+-- ---------------------------------------------------------------- consent & terms
+DROP FUNCTION IF EXISTS fn_form_accept_consent(integer, integer);
+DROP FUNCTION IF EXISTS fn_form_accept_consent(integer, integer, smallint);
+
 CREATE OR REPLACE FUNCTION fn_form_accept_consent(
-    p_application_id integer,
-    p_candidate_id   integer
+    p_application_id   integer,
+    p_candidate_id     integer,
+    p_terms_version_id smallint DEFAULT NULL
 )
 RETURNS TABLE (message varchar, code integer)
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_app  integer;
-    v_code integer;
+    v_app      integer;
+    v_code     integer;
+    v_terms_id smallint;
 BEGIN
     -- Checked on the identifier, not on the absence of a code: a guard that returned no row at
     -- all would leave v_code NULL and read as "allowed".
@@ -377,16 +400,39 @@ BEGIN
         RETURN;
     END IF;
 
-    UPDATE application SET consent_accepted_at = now(), updated_at = now()
-     WHERE id = p_application_id AND consent_accepted_at IS NULL;
+    IF p_terms_version_id IS NOT NULL THEN
+        SELECT id INTO v_terms_id
+          FROM terms_version
+         WHERE id = p_terms_version_id AND active;
 
-    RETURN QUERY SELECT 'Consent recorded.'::varchar, NULL::integer;
+        IF v_terms_id IS NULL THEN
+            RETURN QUERY SELECT 'The specified terms version does not exist or is not active.'::varchar, 40001;
+            RETURN;
+        END IF;
+    ELSE
+        SELECT id INTO v_terms_id
+          FROM terms_version
+         WHERE active
+         ORDER BY id DESC
+         LIMIT 1;
+    END IF;
+
+    UPDATE application
+       SET consent_accepted_at = COALESCE(consent_accepted_at, now()),
+           terms_version_id    = COALESCE(terms_version_id, v_terms_id),
+           terms_accepted_at   = COALESCE(terms_accepted_at, now()),
+           updated_at          = now()
+     WHERE id = p_application_id;
+
+    RETURN QUERY SELECT 'Consent and terms recorded.'::varchar, NULL::integer;
 END;
 $$;
 
 -- ---------------------------------------------------------------- what blocks the submission
 -- The review screen reads this and fn_form_submit enforces the same rules below. Keeping the
 -- list in one place stops the screen from telling the candidate they can send when they cannot.
+DROP FUNCTION IF EXISTS fn_form_blockers(integer, integer);
+
 CREATE OR REPLACE FUNCTION fn_form_blockers(
     p_application_id integer,
     p_candidate_id   integer
@@ -413,7 +459,13 @@ AS $$
     SELECT 'The consent declaration has not been accepted.'::varchar
       FROM application a
      WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
-       AND a.consent_accepted_at IS NULL;
+       AND a.consent_accepted_at IS NULL
+
+    UNION ALL
+    SELECT 'The terms and conditions have not been accepted.'::varchar
+      FROM application a
+     WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
+       AND (a.terms_version_id IS NULL OR a.terms_accepted_at IS NULL);
 $$;
 
 -- Does this application belong to the candidate at all? One question, one round trip.

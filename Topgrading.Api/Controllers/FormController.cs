@@ -51,6 +51,8 @@ public sealed class FormController : ApiControllerBase
         var (found, _) = await _repo.ReadableAsync(applicationId, candidateId);
         if (!found) return Problem(ErrorCode.NotFound, "Not found");
 
+        var (termsAccepted, termsVersion) = await _repo.TermsStatusAsync(applicationId, candidateId);
+
         return Ok(new FormReviewDto
         {
             Education         = await _repo.EducationAsync(applicationId, candidateId),
@@ -58,8 +60,20 @@ public sealed class FormController : ApiControllerBase
             SalaryExpectation = await _repo.SalaryExpectationAsync(applicationId, candidateId),
             HasPhoto          = await _repo.HasPhotoAsync(candidateId),
             ConsentGiven      = await _repo.ConsentGivenAsync(applicationId, candidateId),
+            TermsAccepted     = termsAccepted,
+            TermsVersion      = termsVersion,
             Blockers          = await _repo.BlockersAsync(applicationId, candidateId)
         });
+    }
+
+    [HttpGet("terms/current")]
+    public async Task<IActionResult> GetCurrentTerms()
+    {
+        var terms = await _repo.GetCurrentTermsAsync();
+        if (terms is null)
+            return Problem(ErrorCode.NotFound, "No active terms found.");
+
+        return Ok(terms);
     }
 
     // ---------------------------------------------------------------- page saves
@@ -102,9 +116,10 @@ public sealed class FormController : ApiControllerBase
                repo.SaveSalaryExpectationAsync(applicationId, candidateId, dto.SalaryExpectation));
 
     [HttpPost("{applicationId:int}/consent")]
-    public async Task<IActionResult> AcceptConsent(int applicationId)
+    public async Task<IActionResult> AcceptConsent(
+        int applicationId, [FromBody] AcceptConsentDto? dto = null)
         => await WriteAsync(applicationId, (repo, candidateId) =>
-               repo.AcceptConsentAsync(applicationId, candidateId));
+               repo.AcceptConsentAsync(applicationId, candidateId, dto?.TermsVersionId));
 
     // ---------------------------------------------------------------- photo
 

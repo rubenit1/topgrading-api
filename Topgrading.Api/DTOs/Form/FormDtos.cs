@@ -123,6 +123,15 @@ public sealed record SaveSalaryExpectationDto
     public decimal? SalaryExpectation { get; init; }
 }
 
+public sealed record TermsVersionDto(
+    short Id,
+    string Version,
+    string Title,
+    string Body,
+    DateTime PublishedAt);
+
+public sealed record AcceptConsentDto(short? TermsVersionId = null);
+
 /// <summary>
 /// What the candidate is shown before sending: their own answers plus whatever still blocks
 /// the submission, so nothing is discovered only after pressing the button.
@@ -134,6 +143,8 @@ public sealed record FormReviewDto
     public decimal?                        SalaryExpectation { get; init; }
     public bool                            HasPhoto          { get; init; }
     public bool                            ConsentGiven      { get; init; }
+    public bool                            TermsAccepted     { get; init; }
+    public string?                         TermsVersion      { get; init; }
     public IReadOnlyList<string>           Blockers          { get; init; } = [];
     public bool                            CanSubmit         => Blockers.Count == 0;
 }
