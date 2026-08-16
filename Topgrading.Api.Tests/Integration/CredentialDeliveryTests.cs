@@ -92,12 +92,24 @@ public sealed class CredentialDeliveryTests : IntegrationTest
     /// <summary>
     /// DPI válido y distinto en cada llamada: la base es compartida y el número es único.
     /// El dígito verificador se calcula, no se inventa, porque el DTO lo valida.
+    ///
+    /// Se descarta el correlativo cuyo resto da 10: el dígito verificador es UNO solo, así que un
+    /// resto de 10 no cabe y ese CUI no existe. La primera versión no lo contemplaba y producía un
+    /// número de 14 dígitos una de cada once veces — pasaba en local y tumbó el despliegue.
+    /// Una prueba que falla a veces es peor que una que falla siempre: enseña a reintentar.
     /// </summary>
     private static string UniqueNationalId()
     {
-        var body = Random.Shared.Next(10_000_000, 99_999_999).ToString();
-        var total = 0;
-        for (var i = 0; i < 8; i++) total += (body[i] - '0') * (i + 2);
-        return $"{body}{total % 11}0101";
+        while (true)
+        {
+            var body = Random.Shared.Next(10_000_000, 99_999_999).ToString();
+            var total = 0;
+            for (var i = 0; i < 8; i++) total += (body[i] - '0') * (i + 2);
+
+            var check = total % 11;
+            if (check == 10) continue;
+
+            return $"{body}{check}0101";
+        }
     }
 }
