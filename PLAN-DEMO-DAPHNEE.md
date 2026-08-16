@@ -175,8 +175,20 @@ en un formulario que se llena desde el teléfono y donde el abandono significa q
 una foto en un documento de selección puede introducir sesgo en una decisión de contratación; y es
 un dato personal sensible.
 
-Lo único pendiente de confirmar es si queda **obligatoria u opcional** — está preguntado a Daphnee.
-Construilo de modo que cambiar eso sea una línea, no un rediseño.
+**Es OPCIONAL. Decidido por el usuario el 16/08/2026.** Daphnee la pidió obligatoria; se resolvió que
+no. Esto no es un detalle de configuración, cambia el diseño de la pantalla:
+
+- El paso **no bloquea** el avance del formulario. Nada de deshabilitar "Siguiente" mientras no haya
+  foto, ni marcarla en rojo, ni contarla como campo faltante en el resumen previo al envío.
+- La etiqueta dice **"Fotografía (opcional)"**. Una etiqueta sin la palabra "opcional" en un
+  formulario donde todo lo demás es obligatorio se lee como obligatoria.
+- No pedirla dos veces. Un formulario que insiste después de que la persona siguió de largo está
+  convirtiendo lo opcional en obligatorio por desgaste.
+- El informe se maqueta para **funcionar sin foto**, no para dejar un hueco gris con una silueta.
+  Como la mayoría de los candidatos no la va a subir, el caso sin foto es el normal y es el que hay
+  que ver bien; el caso con foto es la excepción. Diseñalo en ese orden.
+
+Aun así construilo de modo que volverla obligatoria sea una línea, no un rediseño.
 
 **Almacenamiento: local, decidido por el usuario.** No se contrata Blob Storage por ahora. La foto se
 guarda en disco del App Service, bajo el directorio persistente (`/home/...`, que es el único que
