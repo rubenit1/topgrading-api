@@ -17,10 +17,14 @@ public class SmtpEmailService : IEmailService
 
     public async Task SendEmailAsync(string to, string subject, string htmlBody, CancellationToken ct = default)
     {
+        // Lanza en vez de devolver en silencio. Devolver sin enviar hace que quien llama no pueda
+        // distinguir "enviado" de "ni se intentó", y con el registro de entregas eso significaría
+        // anotar como entregada una credencial que nunca salió: el mismo defecto que este registro
+        // existe para eliminar, entrando por otra puerta.
         if (!_options.IsConfigured)
         {
-            _logger.LogWarning("SMTP is not configured (Username or Password is empty). Email to {To} with subject '{Subject}' was not sent.", to, subject);
-            return;
+            _logger.LogError("SMTP is not configured. Email to {To} with subject '{Subject}' was not sent.", to, subject);
+            throw new EmailNotConfiguredException();
         }
 
         try

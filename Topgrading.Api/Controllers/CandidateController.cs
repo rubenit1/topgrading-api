@@ -23,14 +23,14 @@ public sealed class CandidateController : ApiControllerBase
     private readonly PasswordService _passwords;
     private readonly IConfiguration _config;
     private readonly ILogger<CandidateController> _logger;
-    private readonly IEmailService _email;
+    private readonly CredentialMailer _mailer;
     private readonly IPhotoStorage _storage;
     private readonly IPhotoTokenService _photoTokens;
     private readonly IPermissionCacheService _permissionCache;
 
     public CandidateController(CandidateRepo repo, AuthRepo auth, PasswordService passwords,
                                IConfiguration config, ILogger<CandidateController> logger,
-                               IEmailService email, IPhotoStorage storage,
+                               CredentialMailer mailer, IPhotoStorage storage,
                                IPhotoTokenService photoTokens, IPermissionCacheService permissionCache)
     {
         _repo            = repo;
@@ -38,7 +38,7 @@ public sealed class CandidateController : ApiControllerBase
         _passwords       = passwords;
         _config          = config;
         _logger          = logger;
-        _email           = email;
+        _mailer          = mailer;
         _storage         = storage;
         _photoTokens     = photoTokens;
         _permissionCache = permissionCache;
@@ -165,14 +165,9 @@ public sealed class CandidateController : ApiControllerBase
         if (row.CredentialsNeeded)
         {
             _logger.LogInformation("Candidate account {CandidateId} created", row.CandidateId);
-            try
-            {
-                await _email.SendCandidateCredentialsAsync(dto.Email, dto.FullName, credential.Plain, "el proceso de selección");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to send initial candidate credentials email to {Email}", dto.Email);
-            }
+            await _mailer.SendCandidateAsync(
+                row.AppUserId!.Value, dto.Email, dto.FullName, credential.Plain,
+                "el proceso de selección");
         }
 
         await _auth.WriteAuditAsync(
@@ -203,14 +198,9 @@ public sealed class CandidateController : ApiControllerBase
         if (row.CredentialsNeeded)
         {
             _logger.LogInformation("Candidate account {CandidateId} registered in global pool", row.CandidateId);
-            try
-            {
-                await _email.SendCandidateCredentialsAsync(dto.Email, dto.FullName, credential.Plain, "el banco de talentos");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to send initial candidate credentials email to {Email}", dto.Email);
-            }
+            await _mailer.SendCandidateAsync(
+                row.AppUserId!.Value, dto.Email, dto.FullName, credential.Plain,
+                "el banco de talentos");
         }
 
         await _auth.WriteAuditAsync(
@@ -242,15 +232,9 @@ public sealed class CandidateController : ApiControllerBase
         var candidate = await _repo.GetAsync(id);
         if (candidate is not null)
         {
-            try
-            {
-                await _email.SendCandidateCredentialsAsync(
-                    candidate.Email, candidate.FullName, credential.Plain, "el proceso de selección");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to resend candidate credentials email to {Email}", candidate.Email);
-            }
+            await _mailer.ResendCandidateAsync(
+                id, candidate.Email, candidate.FullName, credential.Plain,
+                "el proceso de selección");
         }
 
         await _auth.WriteAuditAsync(

@@ -167,6 +167,9 @@ builder.Services.AddSingleton<PasswordService>();
 builder.Services.AddSingleton<JwtService>();
 builder.Services.AddSingleton<IEmailService, SmtpEmailService>();
 builder.Services.AddSingleton<IPhotoTokenService, PhotoTokenService>();
+// Envía credenciales y deja constancia del resultado. Un solo lugar, para que ningún punto de
+// envío pueda olvidarse de registrar cómo terminó.
+builder.Services.AddScoped<CredentialMailer>();
 builder.Services.AddSingleton<IImageProcessor, ImageProcessor>();
 builder.Services.AddSingleton<IPhotoStorage, LocalPhotoStorage>();
 builder.Services.AddScoped<AuthRepo>();

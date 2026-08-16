@@ -23,12 +23,12 @@ public sealed class UserController : ApiControllerBase
     private readonly PasswordService _passwords;
     private readonly IConfiguration _config;
     private readonly ILogger<UserController> _logger;
-    private readonly IEmailService _email;
+    private readonly CredentialMailer _mailer;
 
     public UserController(AppUserRepo users, PermissionRepo perms, IPermissionCacheService permCache,
                           AuthRepo auth, PasswordService passwords,
                           IConfiguration config, ILogger<UserController> logger,
-                          IEmailService email)
+                          CredentialMailer mailer)
     {
         _users     = users;
         _perms     = perms;
@@ -37,7 +37,7 @@ public sealed class UserController : ApiControllerBase
         _passwords = passwords;
         _config    = config;
         _logger    = logger;
-        _email     = email;
+        _mailer    = mailer;
     }
 
     [HttpGet, Authorize(Policy = Perm.UserRead)]
@@ -84,14 +84,7 @@ public sealed class UserController : ApiControllerBase
         if (!Succeeded(result)) return Problem(result);
 
         _logger.LogInformation("Staff account {UserId} created by {ActorId}", id, CurrentUserId);
-        try
-        {
-            await _email.SendStaffCredentialsAsync(dto.Email, dto.FullName, credential.Plain, dto.RoleCode);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to send staff credential email to {Email}", dto.Email);
-        }
+        await _mailer.SendStaffAsync(id!.Value, dto.Email, dto.FullName, credential.Plain, dto.RoleCode);
 
         await _auth.WriteAuditAsync(CurrentUserId, AuditAction.UserCreated, AuditEntity.AppUser, id, ClientIp);
 
