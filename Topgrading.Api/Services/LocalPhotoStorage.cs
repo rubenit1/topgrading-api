@@ -21,7 +21,7 @@ public sealed class LocalPhotoStorage : IPhotoStorage
                 ? configuredPath
                 : Path.Combine(AppContext.BaseDirectory, configuredPath);
         }
-        else if (OperatingSystem.IsLinux() && Directory.Exists("/home"))
+        else if (Environment.GetEnvironmentVariable("WEBSITE_SITE_NAME") is not null)
         {
             _storagePath = "/home/storage/photos";
         }
