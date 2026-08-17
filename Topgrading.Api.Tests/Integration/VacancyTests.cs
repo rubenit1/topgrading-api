@@ -100,7 +100,9 @@ public sealed class VacancyTests : IntegrationTest
         var staff = await ClientForAsync(RoleCode.Admin);
         var (clientId, vacancyId) = await SeedVacancyAsync(staff);
 
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
         var response = await staff.DeleteAsync($"/api/client/{clientId}");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -171,7 +173,8 @@ public sealed class VacancyTests : IntegrationTest
         var response = await admin.PostAsJsonAsync("/api/vacancy", new
         {
             clientId, positionName = "Asistente",
-            positionTemplateId = templateId, recruiterId = await AnyRecruiterIdAsync()
+            positionTemplateId = templateId, recruiterId = await AnyRecruiterIdAsync(),
+            salaryMin = 5000m, salaryMax = 8000m
         });
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
@@ -195,7 +198,8 @@ public sealed class VacancyTests : IntegrationTest
 
         var response = await staff.PostAsJsonAsync("/api/vacancy", new
         {
-            clientId, positionName = "Puesto", positionTemplateId = templateId, recruiterId = recruiter
+            clientId, positionName = "Puesto", positionTemplateId = templateId, recruiterId = recruiter,
+            salaryMin = 5000m, salaryMax = 8000m
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -216,7 +220,8 @@ public sealed class VacancyTests : IntegrationTest
         var response = await staff.PostAsJsonAsync("/api/vacancy", new
         {
             clientId, positionName = "Puesto",
-            positionTemplateId = templateId, recruiterId = candidateId
+            positionTemplateId = templateId, recruiterId = candidateId,
+            salaryMin = 5000m, salaryMax = 8000m
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
@@ -227,14 +232,147 @@ public sealed class VacancyTests : IntegrationTest
     {
         var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, vacancyId) = await SeedVacancyAsync(staff);
+        var hiredId = await QuerySingleAsync<short>(
+            "SELECT id FROM vacancy_close_reason WHERE name = 'Contratado'");
 
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var closeResponse = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = hiredId, finalSalary = 7000m });
+        closeResponse.EnsureSuccessStatusCode();
+
         var closed = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{vacancyId}");
         Assert.False(closed!.Open);
+        Assert.Equal(hiredId, closed.CloseReasonId);
+        Assert.Equal(7000m, closed.FinalSalary);
 
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = true });
+        var reopenResponse = await staff.PutAsJsonAsync(
+            $"/api/vacancy/{vacancyId}/open", new { open = true });
+        reopenResponse.EnsureSuccessStatusCode();
+
         var reopened = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{vacancyId}");
         Assert.True(reopened!.Open);
+        Assert.Null(reopened.CloseReasonId);
+        Assert.Null(reopened.FinalSalary);
+    }
+
+    [Fact]
+    public async Task Closing_without_a_reason_is_rejected()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+
+        var response = await staff.PutAsJsonAsync(
+            $"/api/vacancy/{vacancyId}/open", new { open = false });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Closing_as_hired_without_a_final_salary_is_rejected()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+        var hiredId = await QuerySingleAsync<short>(
+            "SELECT id FROM vacancy_close_reason WHERE name = 'Contratado'");
+
+        var response = await staff.PutAsJsonAsync(
+            $"/api/vacancy/{vacancyId}/open", new { open = false, closeReasonId = hiredId });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Closing_as_desisted_needs_no_final_salary()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+        var desistedId = await QuerySingleAsync<short>(
+            "SELECT id FROM vacancy_close_reason WHERE name = 'Desierto'");
+
+        var response = await staff.PutAsJsonAsync(
+            $"/api/vacancy/{vacancyId}/open", new { open = false, closeReasonId = desistedId });
+        response.EnsureSuccessStatusCode();
+
+        var closed = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{vacancyId}");
+        Assert.Equal(desistedId, closed!.CloseReasonId);
+        Assert.Null(closed.FinalSalary);
+    }
+
+    [Fact]
+    public async Task Closing_as_desisted_with_a_final_salary_is_rejected()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+        var desistedId = await QuerySingleAsync<short>(
+            "SELECT id FROM vacancy_close_reason WHERE name = 'Desierto'");
+
+        var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = desistedId, finalSalary = 4000m });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_salary_range_with_max_below_min_is_rejected()
+    {
+        var staff       = await ClientForAsync(RoleCode.Recruiter);
+        var clientId    = await CreateClientAsync(staff);
+        var templateId  = await QuerySingleAsync<short>(
+            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto", positionTemplateId = templateId,
+            recruiterId = await AnyRecruiterIdAsync(), salaryMin = 8000m, salaryMax = 5000m
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_missing_salary_range_is_rejected()
+    {
+        var staff      = await ClientForAsync(RoleCode.Recruiter);
+        var clientId   = await CreateClientAsync(staff);
+        var templateId = await QuerySingleAsync<short>(
+            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto", positionTemplateId = templateId,
+            recruiterId = await AnyRecruiterIdAsync()
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    /// <summary>
+    /// The candidate's own view of their process (position and client only) must never carry the
+    /// salary range: it is commercial data, not something offered to the person being evaluated.
+    /// </summary>
+    [Fact]
+    public async Task The_candidate_view_of_a_vacancy_never_carries_salary_data()
+    {
+        var staff = await ClientForAsync(RoleCode.Recruiter);
+        var (_, vacancyId) = await SeedVacancyAsync(staff);
+        var dpi = NewValidDpi();
+
+        var enrol = await staff.PostAsJsonAsync("/api/candidate/enrol", new
+        {
+            nationalId = dpi, fullName = "Cand Salario", email = $"sal-{Guid.NewGuid():N}@example.com",
+            vacancyId
+        });
+        enrol.EnsureSuccessStatusCode();
+        var enrolled = (await enrol.Content.ReadFromJsonAsync<EnrolBody>())!;
+
+        var appUserId = await QuerySingleAsync<int>(
+            "SELECT app_user_id FROM candidate WHERE id = @candidateId",
+            new { candidateId = enrolled.CandidateId });
+        var candidate = _fixture.CreateClientFor(RoleCode.Candidate, appUserId);
+
+        // End-to-end, not a schema probe: proves what the candidate's own client actually
+        // receives over the wire, not just that a query happens not to select the columns today.
+        var body = await candidate.GetStringAsync("/api/form/applications");
+        Assert.DoesNotContain("salary", body, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -260,13 +398,14 @@ public sealed class VacancyTests : IntegrationTest
             clientId, positionName = "Jefe de Turno",
             positionTemplateId = await QuerySingleAsync<short>(
                 "SELECT id FROM position_template WHERE code = 'EXECUTIVE'"),
-            recruiterId = await AnyRecruiterIdAsync()
+            recruiterId = await AnyRecruiterIdAsync(),
+            salaryMin = 5000m, salaryMax = 8000m
         });
         secondResponse.EnsureSuccessStatusCode();
         var openId = (await secondResponse.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
         var closedResponse = await staff.PutAsJsonAsync(
-            $"/api/vacancy/{closedId}/open", new { open = false });
+            $"/api/vacancy/{closedId}/open", new { open = false, closeReasonId = (short)2 });
         closedResponse.EnsureSuccessStatusCode();
 
         var all    = await staff.GetFromJsonAsync<VacancyBody[]>($"/api/vacancy?clientId={clientId}");
@@ -582,7 +721,9 @@ public sealed class VacancyTests : IntegrationTest
         // without reactivation a mistake could only be undone with manual SQL in production.
         var admin = await ClientForAsync(RoleCode.Admin);
         var (clientId, vacancyId) = await SeedVacancyAsync(admin);
-        await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         await admin.DeleteAsync($"/api/client/{clientId}");
 
@@ -602,7 +743,9 @@ public sealed class VacancyTests : IntegrationTest
         var admin = await ClientForAsync(RoleCode.Admin);
         var (clientId, vacancyId) = await SeedVacancyAsync(admin);
 
-        await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
         await admin.DeleteAsync($"/api/client/{clientId}");
 
         var response = await admin.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = true });
@@ -698,7 +841,8 @@ public sealed class VacancyTests : IntegrationTest
         var response = await staff.PostAsJsonAsync("/api/vacancy", new
         {
             clientId, positionName = "Gerente de Operaciones",
-            positionTemplateId = templateId, recruiterId = await AnyRecruiterIdAsync()
+            positionTemplateId = templateId, recruiterId = await AnyRecruiterIdAsync(),
+            salaryMin = 5000m, salaryMax = 8000m
         });
 
         var created = await response.Content.ReadFromJsonAsync<CreatedBody>();
@@ -739,7 +883,9 @@ public sealed class VacancyTests : IntegrationTest
         var before = await staff.GetFromJsonAsync<VacancyCompetencyBody[]>(
             $"/api/vacancy/{vacancyId}/competencies");
 
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         // Agregar era lo que pasaba sin objeción: sólo las ya calificadas estaban protegidas, y
         // sólo contra el retiro.
@@ -770,7 +916,9 @@ public sealed class VacancyTests : IntegrationTest
 
         await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
             new { questions = new[] { "¿Qué ambiente te hace rendir?" } });
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         var response = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/culturequestions",
             new { questions = new[] { "Otra cosa", "Y otra" } });
@@ -791,7 +939,9 @@ public sealed class VacancyTests : IntegrationTest
         // terminó diciéndole a la reclutadora que reabriera una vacante que estaba abierta.
         var staff = await ClientForAsync(RoleCode.Recruiter);
         var (_, closedVacancy) = await SeedVacancyAsync(staff);
-        await staff.PutAsJsonAsync($"/api/vacancy/{closedVacancy}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{closedVacancy}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         var intoClosed = await staff.PostAsJsonAsync("/api/candidate/enrol", new
         {
@@ -830,7 +980,10 @@ public sealed class VacancyTests : IntegrationTest
     }
 
     private sealed record CreatedBody(int Id, string Message);
-    private sealed record VacancyBody(int Id, string PositionName, short PositionTemplateId, bool Open);
+    private sealed record VacancyBody(
+        int Id, string PositionName, short PositionTemplateId, bool Open,
+        decimal SalaryMin, decimal SalaryMax,
+        short? CloseReasonId, string? CloseReasonName, decimal? FinalSalary);
     private sealed record VacancyCompetencyBody(short CompetencyId, short Number, string Name, bool Scored);
     private sealed record CultureQuestionBody(int Id, string QuestionText, short SortOrder, bool Frozen);
 }

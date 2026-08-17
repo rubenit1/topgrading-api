@@ -653,8 +653,9 @@ public sealed class CatalogTests : IntegrationTest
                   SELECT 'Rec', 'rec-' || gen_random_uuid() || '@example.com', 'x', r.id
                   FROM role r WHERE r.code = 'RECRUITER' RETURNING id
               ), new_vacancy AS (
-                  INSERT INTO vacancy (client_id, position_name, position_template_id, recruiter_id)
-                  SELECT nc.id, 'Puesto', pt.id, rec.id
+                  INSERT INTO vacancy (client_id, position_name, position_template_id, recruiter_id,
+                                       salary_min, salary_max)
+                  SELECT nc.id, 'Puesto', pt.id, rec.id, 5000, 8000
                   FROM new_client nc, recruiter rec, position_template pt WHERE pt.code = 'EXECUTIVE'
                   RETURNING id
               ), vac_comp AS (

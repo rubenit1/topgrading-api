@@ -13,6 +13,12 @@
 --
 -- Creating a vacancy copies the template's competencies. From then on the two are independent:
 -- editing a template must never rewrite an evaluation already under way.
+--
+-- Salary range (p_salary_min/p_salary_max) is required at creation and immutable afterwards —
+-- the same treatment as the template. Closing (option O, p_open = false) takes a close reason
+-- and, only when the reason's catalogue row says requires_salary, a final salary; reopening
+-- clears both. Neither field is ever exposed to a candidate or a hiring company: this stays
+-- behind VACANCY_READ, and fn_form_my_applications / fn_snapshot never select these columns.
 
 -- p_only_open era un booleano de dos estados: filtrar a abiertas, o no filtrar. No podía expresar
 -- "solo cerradas", así que la pestaña Cerradas de la interfaz devolvía todo. Se reemplaza por
@@ -24,18 +30,24 @@
 -- primera vez y nada falla; contra una base que ya existe, Flyway aborta el despliegue.
 DROP FUNCTION IF EXISTS fn_crud_vacancy(
     char, integer, integer, varchar, smallint, integer, boolean, boolean, integer, integer, integer);
+DROP FUNCTION IF EXISTS fn_crud_vacancy(
+    char, integer, integer, varchar, smallint, integer, boolean, integer, integer, integer);
 
 CREATE OR REPLACE FUNCTION fn_crud_vacancy(
     p_option               char(1),
-    p_id                   integer      DEFAULT NULL,
-    p_client_id            integer      DEFAULT NULL,
-    p_position_name        varchar(200) DEFAULT NULL,
-    p_position_template_id smallint     DEFAULT NULL,
-    p_recruiter_id         integer      DEFAULT NULL,
-    p_open                 boolean      DEFAULT NULL,
-    p_page                 integer      DEFAULT 1,
-    p_page_size            integer      DEFAULT 20,
-    p_actor_id             integer      DEFAULT NULL
+    p_id                   integer       DEFAULT NULL,
+    p_client_id            integer       DEFAULT NULL,
+    p_position_name        varchar(200)  DEFAULT NULL,
+    p_position_template_id smallint      DEFAULT NULL,
+    p_recruiter_id         integer       DEFAULT NULL,
+    p_open                 boolean       DEFAULT NULL,
+    p_page                 integer       DEFAULT 1,
+    p_page_size            integer       DEFAULT 20,
+    p_actor_id             integer       DEFAULT NULL,
+    p_salary_min           numeric(12,2) DEFAULT NULL,
+    p_salary_max           numeric(12,2) DEFAULT NULL,
+    p_close_reason_id      smallint      DEFAULT NULL,
+    p_final_salary         numeric(12,2) DEFAULT NULL
 )
 RETURNS TABLE (
     message              varchar,
@@ -54,24 +66,41 @@ RETURNS TABLE (
     active               boolean,
     created_at           timestamptz,
     client_active        boolean,
+    salary_min           numeric(12,2),
+    salary_max           numeric(12,2),
+    close_reason_id      smallint,
+    close_reason_name    varchar,
+    final_salary         numeric(12,2),
     total_count          bigint
 )
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_new_id    integer;
-    v_copied    bigint;
-    v_submitted bigint;
-    v_offset    integer;
+    v_new_id            integer;
+    v_copied            bigint;
+    v_submitted         bigint;
+    v_offset            integer;
+    v_requires_salary   boolean;
 BEGIN
     IF p_option = 'C' THEN
       BEGIN
         IF p_client_id IS NULL OR p_position_name IS NULL
-           OR p_position_template_id IS NULL OR p_recruiter_id IS NULL THEN
+           OR p_position_template_id IS NULL OR p_recruiter_id IS NULL
+           OR p_salary_min IS NULL OR p_salary_max IS NULL THEN
             RETURN QUERY SELECT 'Required fields are missing.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+            RETURN;
+        END IF;
+
+        IF p_salary_min < 0 OR p_salary_max < p_salary_min THEN
+            RETURN QUERY SELECT 'The salary range is invalid.'::varchar, 40001, NULL::integer,
+                NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -79,7 +108,8 @@ BEGIN
             RETURN QUERY SELECT 'Unknown client.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -88,7 +118,8 @@ BEGIN
             RETURN QUERY SELECT 'Unknown position template.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -99,12 +130,19 @@ BEGIN
             RETURN QUERY SELECT 'Unknown recruiter.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
-        INSERT INTO vacancy (client_id, position_name, position_template_id, recruiter_id, created_by)
-        VALUES (p_client_id, btrim(p_position_name), p_position_template_id, p_recruiter_id, p_actor_id)
+        INSERT INTO vacancy (
+            client_id, position_name, position_template_id, recruiter_id, created_by,
+            salary_min, salary_max
+        )
+        VALUES (
+            p_client_id, btrim(p_position_name), p_position_template_id, p_recruiter_id, p_actor_id,
+            p_salary_min, p_salary_max
+        )
         RETURNING vacancy.id INTO v_new_id;
 
         -- Snapshot of the template at this instant. Later template edits do not reach here.
@@ -128,13 +166,15 @@ BEGIN
         RETURN QUERY SELECT 'Vacancy created.'::varchar, NULL::integer, v_new_id,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
             NULL::integer, NULL::varchar, v_copied, NULL::bigint,
-            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
       EXCEPTION WHEN raise_exception THEN
         RETURN QUERY SELECT
             'That template has no active competencies yet.'::varchar, 42201, NULL::integer,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
             NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
       END;
 
     ELSIF p_option = 'I' THEN
@@ -145,11 +185,14 @@ BEGIN
                    v.position_template_id, pt.name, v.recruiter_id, u.full_name,
                    (SELECT count(*) FROM vacancy_competency vc WHERE vc.vacancy_id = v.id),
                    (SELECT count(*) FROM application a WHERE a.vacancy_id = v.id AND a.active),
-                   v.open, v.active, v.created_at, c.active, NULL::bigint
+                   v.open, v.active, v.created_at, c.active,
+                   v.salary_min, v.salary_max, v.close_reason_id, vcr.name, v.final_salary,
+                   NULL::bigint
             FROM vacancy v
             JOIN client c ON c.id = v.client_id
             JOIN position_template pt ON pt.id = v.position_template_id
             JOIN app_user u ON u.id = v.recruiter_id
+            LEFT JOIN vacancy_close_reason vcr ON vcr.id = v.close_reason_id
             WHERE v.active AND v.id = p_id;
 
     ELSIF p_option = 'R' THEN
@@ -162,11 +205,13 @@ BEGIN
                    (SELECT count(*) FROM vacancy_competency vc WHERE vc.vacancy_id = v.id),
                    (SELECT count(*) FROM application a WHERE a.vacancy_id = v.id AND a.active),
                    v.open, v.active, v.created_at, c.active,
+                   v.salary_min, v.salary_max, v.close_reason_id, vcr.name, v.final_salary,
                    count(*) OVER ()
             FROM vacancy v
             JOIN client c ON c.id = v.client_id
             JOIN position_template pt ON pt.id = v.position_template_id
             JOIN app_user u ON u.id = v.recruiter_id
+            LEFT JOIN vacancy_close_reason vcr ON vcr.id = v.close_reason_id
             WHERE v.active
               AND (p_open IS NULL OR v.open = p_open)
               AND (p_client_id IS NULL OR v.client_id = p_client_id)
@@ -180,7 +225,8 @@ BEGIN
             RETURN QUERY SELECT 'Vacancy not found.'::varchar, 40401, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -191,7 +237,8 @@ BEGIN
             RETURN QUERY SELECT 'Unknown recruiter.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -207,14 +254,16 @@ BEGIN
         RETURN QUERY SELECT 'Vacancy updated.'::varchar, NULL::integer, p_id,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
             NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
 
     ELSIF p_option = 'O' THEN
         IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_id AND v.active) THEN
             RETURN QUERY SELECT 'Vacancy not found.'::varchar, 40401, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -225,25 +274,80 @@ BEGIN
             RETURN QUERY SELECT 'That client is no longer active.'::varchar, 42201, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
-        UPDATE vacancy v
-           SET open = COALESCE(p_open, v.open), updated_at = now(), updated_by = p_actor_id
-         WHERE v.id = p_id;
+        IF p_open THEN
+            -- Reopening clears the closing act entirely: a process that goes back on the market
+            -- has neither a reason nor a salary yet, and closing it again asks for both fresh.
+            UPDATE vacancy v
+               SET open = true, close_reason_id = NULL, final_salary = NULL,
+                   updated_at = now(), updated_by = p_actor_id
+             WHERE v.id = p_id;
+        ELSE
+            IF p_close_reason_id IS NULL THEN
+                RETURN QUERY SELECT 'A close reason is required.'::varchar, 40001, NULL::integer,
+                    NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                    NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                    NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                    NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+                RETURN;
+            END IF;
+
+            SELECT vcr.requires_salary INTO v_requires_salary
+              FROM vacancy_close_reason vcr
+             WHERE vcr.id = p_close_reason_id AND vcr.active;
+
+            IF v_requires_salary IS NULL THEN
+                RETURN QUERY SELECT 'Unknown close reason.'::varchar, 40001, NULL::integer,
+                    NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                    NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                    NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                    NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+                RETURN;
+            END IF;
+
+            IF v_requires_salary AND (p_final_salary IS NULL OR p_final_salary <= 0) THEN
+                RETURN QUERY SELECT
+                    'A final salary is required for that close reason.'::varchar, 40001, NULL::integer,
+                    NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                    NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                    NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                    NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+                RETURN;
+            END IF;
+
+            IF NOT v_requires_salary AND p_final_salary IS NOT NULL THEN
+                RETURN QUERY SELECT
+                    'That close reason does not take a final salary.'::varchar, 40001, NULL::integer,
+                    NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                    NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                    NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                    NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+                RETURN;
+            END IF;
+
+            UPDATE vacancy v
+               SET open = false, close_reason_id = p_close_reason_id, final_salary = p_final_salary,
+                   updated_at = now(), updated_by = p_actor_id
+             WHERE v.id = p_id;
+        END IF;
 
         RETURN QUERY SELECT 'Vacancy updated.'::varchar, NULL::integer, p_id,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
             NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
 
     ELSIF p_option = 'D' THEN
         IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_id AND v.active) THEN
             RETURN QUERY SELECT 'Vacancy not found.'::varchar, 40401, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -257,7 +361,8 @@ BEGIN
                 ('This vacancy already has ' || v_submitted || ' application(s); close it instead.')::varchar,
                 42201, NULL::integer, NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint,
                 NULL::varchar, NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+                NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
             RETURN;
         END IF;
 
@@ -268,13 +373,15 @@ BEGIN
         RETURN QUERY SELECT 'Vacancy deactivated.'::varchar, NULL::integer, p_id,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
             NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
 
     ELSE
         RETURN QUERY SELECT 'Invalid option.'::varchar, 40001, NULL::integer,
             NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
             NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
-            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean, NULL::bigint;
+            NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
     END IF;
 END;
 $$;

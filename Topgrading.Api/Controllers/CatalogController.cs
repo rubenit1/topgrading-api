@@ -20,10 +20,12 @@ public sealed class CatalogController : ApiControllerBase
         "LEAVING_REASON", "EDUCATION_LEVEL", "SUPERVISOR_RATING", "UNIVERSITY", "EDUCATION_STATUS"
     };
 
-    /// <summary>Internal lists: workflow states, flags and the competency taxonomy.</summary>
+    /// <summary>Internal lists: workflow states, flags, the competency taxonomy, and why a
+    /// vacancy closed — never shown to a candidate.</summary>
     private static readonly HashSet<string> StaffOnly = new(StringComparer.OrdinalIgnoreCase)
     {
-        "APPLICATION_STATUS", "COMPETENCY_CATEGORY", "TRAINABILITY", "FLAG_TYPE"
+        "APPLICATION_STATUS", "COMPETENCY_CATEGORY", "TRAINABILITY", "FLAG_TYPE",
+        "VACANCY_CLOSE_REASON"
     };
 
     private readonly CatalogRepo _catalog;

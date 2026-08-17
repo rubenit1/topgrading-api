@@ -66,7 +66,9 @@ public sealed class ReportTests : IntegrationTest
             clientId,
             positionName = "Gerente de Operaciones",
             positionTemplateId = templateId,
-            recruiterId
+            recruiterId,
+            salaryMin = 5000m,
+            salaryMax = 8000m
         });
         var createdVac = await vacRes.Content.ReadFromJsonAsync<CreatedBody>();
         Assert.NotNull(createdVac);
@@ -120,7 +122,9 @@ public sealed class ReportTests : IntegrationTest
             clientId,
             positionName = "Reclutamiento Operaciones",
             positionTemplateId = templateId,
-            recruiterId
+            recruiterId,
+            salaryMin = 5000m,
+            salaryMax = 8000m
         });
         var createdVac = await vacRes.Content.ReadFromJsonAsync<CreatedBody>();
         var vacId = createdVac!.Id;
@@ -160,7 +164,9 @@ public sealed class ReportTests : IntegrationTest
             clientId,
             positionName = "Analista de Riesgo",
             positionTemplateId = templateId,
-            recruiterId
+            recruiterId,
+            salaryMin = 5000m,
+            salaryMax = 8000m
         });
         var createdVac = await vacRes.Content.ReadFromJsonAsync<CreatedBody>();
         var vacId = createdVac!.Id;
@@ -206,7 +212,9 @@ public sealed class ReportTests : IntegrationTest
             clientId,
             positionName = "Director Comercial",
             positionTemplateId = templateId,
-            recruiterId
+            recruiterId,
+            salaryMin = 5000m,
+            salaryMax = 8000m
         });
         var createdVac = await vacRes.Content.ReadFromJsonAsync<CreatedBody>();
         var vacId = createdVac!.Id;
@@ -244,7 +252,9 @@ public sealed class ReportTests : IntegrationTest
             clientId,
             positionName = "Puesto CSV",
             positionTemplateId = templateId,
-            recruiterId
+            recruiterId,
+            salaryMin = 5000m,
+            salaryMax = 8000m
         });
         var createdVac = await vacRes.Content.ReadFromJsonAsync<CreatedBody>();
         var vacId = createdVac!.Id;

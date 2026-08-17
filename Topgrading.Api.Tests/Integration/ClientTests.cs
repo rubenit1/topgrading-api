@@ -197,7 +197,9 @@ public sealed class ClientTests : IntegrationTest
             clientId,
             positionName = "Gerente de Operaciones",
             positionTemplateId = templateId,
-            recruiterId
+            recruiterId,
+            salaryMin = 5000m,
+            salaryMax = 8000m
         });
         Assert.Equal(HttpStatusCode.Created, vacancyResponse.StatusCode);
         var vacancyId = (await vacancyResponse.Content.ReadFromJsonAsync<CreatedBody>())!.Id;

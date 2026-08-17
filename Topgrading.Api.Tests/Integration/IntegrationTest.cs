@@ -77,7 +77,8 @@ public abstract class IntegrationTest
 
         var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
         {
-            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
+            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId,
+            salaryMin = 5000m, salaryMax = 8000m
         });
         Assert.Equal(HttpStatusCode.Created, vacancy.StatusCode);
 

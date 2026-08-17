@@ -140,10 +140,10 @@ public sealed class DashboardTests : IntegrationTest
         var client = await staff.PostAsJsonAsync("/api/client", new { name = $"Client {Guid.NewGuid():N}"[..24] });
         var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
-        var vac1 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Vac1", positionTemplateId = templateId, recruiterId = recruiter1 });
+        var vac1 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Vac1", positionTemplateId = templateId, recruiterId = recruiter1, salaryMin = 5000m, salaryMax = 8000m });
         var vac1Id = (await vac1.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
-        var vac2 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Vac2", positionTemplateId = templateId, recruiterId = recruiter2 });
+        var vac2 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Vac2", positionTemplateId = templateId, recruiterId = recruiter2, salaryMin = 5000m, salaryMax = 8000m });
         var vac2Id = (await vac2.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
         var app1Id = await EnrolCandidateAsync(staff, vac1Id);

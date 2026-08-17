@@ -197,6 +197,11 @@ BEGIN
         RETURN QUERY
             SELECT es.id::varchar, es.name, es.needs_term::varchar, es.sort_order
             FROM education_status es WHERE es.active ORDER BY es.sort_order;
+
+    ELSIF p_catalog = 'VACANCY_CLOSE_REASON' THEN
+        RETURN QUERY
+            SELECT vcr.id::varchar, vcr.name, vcr.requires_salary::varchar, vcr.sort_order
+            FROM vacancy_close_reason vcr WHERE vcr.active ORDER BY vcr.sort_order;
     END IF;
 END;
 $$;

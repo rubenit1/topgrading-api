@@ -579,7 +579,9 @@ public sealed class EvaluationTests : IntegrationTest
         var (staff, applicationId, vacancyId) = await SeedAsync();
         var competencyId = await AnyCompetencyAsync(applicationId);
 
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         var scores = await staff.PutAsJsonAsync($"{Url(applicationId)}/scores",
             new { scores = new[] { new { competencyId, score = 4 } } });
@@ -629,7 +631,8 @@ public sealed class EvaluationTests : IntegrationTest
 
         var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
         {
-            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
+            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId,
+            salaryMin = 5000m, salaryMax = 8000m
         });
         Assert.Equal(HttpStatusCode.Created, vacancy.StatusCode);
         var vacancyId = (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;

@@ -714,7 +714,8 @@ public sealed class FormTests : IntegrationTest
 
         var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
         {
-            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
+            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId,
+            salaryMin = 5000m, salaryMax = 8000m
         });
 
         return (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;

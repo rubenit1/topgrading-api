@@ -9,7 +9,8 @@ public sealed class VacancyRepo
 {
     private const string VacancyFn =
         "SELECT * FROM fn_crud_vacancy(@option::char(1), @id, @clientId, @positionName, "
-      + "@positionTemplateId, @recruiterId, @open, @page, @pageSize, @actorId)";
+      + "@positionTemplateId, @recruiterId, @open, @page, @pageSize, @actorId, "
+      + "@salaryMin, @salaryMax, @closeReasonId, @finalSalary)";
 
     private readonly string _cs;
 
@@ -22,9 +23,11 @@ public sealed class VacancyRepo
     private static object VacancyArgs(
         string option, int? id = null, int? clientId = null, string? positionName = null,
         short? positionTemplateId = null, int? recruiterId = null, bool? open = null,
-        int page = 1, int pageSize = 20, int? actorId = null)
+        int page = 1, int pageSize = 20, int? actorId = null,
+        decimal? salaryMin = null, decimal? salaryMax = null,
+        short? closeReasonId = null, decimal? finalSalary = null)
         => new { option, id, clientId, positionName, positionTemplateId, recruiterId,
-                 open, page, pageSize, actorId };
+                 open, page, pageSize, actorId, salaryMin, salaryMax, closeReasonId, finalSalary };
 
     public async Task<(ProcMsg Result, int? Id)> CreateVacancyAsync(VacancyCreateDto dto, int actorId)
     {
@@ -32,7 +35,7 @@ public sealed class VacancyRepo
         var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(VacancyFn, VacancyArgs(
             "C", clientId: dto.ClientId, positionName: dto.PositionName,
             positionTemplateId: dto.PositionTemplateId, recruiterId: dto.RecruiterId,
-            actorId: actorId));
+            actorId: actorId, salaryMin: dto.SalaryMin, salaryMax: dto.SalaryMax));
 
         return (new ProcMsg(row?.Message, row?.Code), row?.Id);
     }
@@ -66,11 +69,13 @@ public sealed class VacancyRepo
         return new ProcMsg(row?.Message, row?.Code);
     }
 
-    public async Task<ProcMsg> SetVacancyOpenAsync(int id, bool open, int actorId)
+    public async Task<ProcMsg> SetVacancyOpenAsync(
+        int id, bool open, int actorId, short? closeReasonId = null, decimal? finalSalary = null)
     {
         using var conn = Open();
         var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
-            VacancyFn, VacancyArgs("O", id, open: open, actorId: actorId));
+            VacancyFn, VacancyArgs("O", id, open: open, actorId: actorId,
+                closeReasonId: closeReasonId, finalSalary: finalSalary));
 
         return new ProcMsg(row?.Message, row?.Code);
     }

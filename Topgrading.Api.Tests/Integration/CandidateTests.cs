@@ -430,7 +430,9 @@ public sealed class CandidateTests : IntegrationTest
     {
         var staff     = await StaffClientAsync();
         var vacancyId = await SeedVacancyAsync(staff);
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         var response = await staff.PostAsJsonAsync("/api/candidate/enrol", new
         {
@@ -730,7 +732,9 @@ public sealed class CandidateTests : IntegrationTest
         var enrolled  = await EnrolAsync(staff, NewDpi(), "Ana", NewEmail(), vacancyId);
 
         // Close the only vacancy the candidate is enrolled in
-        await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open", new { open = false });
+        var close = await staff.PutAsJsonAsync($"/api/vacancy/{vacancyId}/open",
+            new { open = false, closeReasonId = (short)2 });   // 2 = Desierto, seeded in V019
+        close.EnsureSuccessStatusCode();
 
         var response = await staff.PostAsync(
             $"/api/candidate/{enrolled.CandidateId}/resend-credentials", content: null);
@@ -840,10 +844,10 @@ public sealed class CandidateTests : IntegrationTest
         var client = await staff.PostAsJsonAsync("/api/client", new { name = $"Client {Guid.NewGuid():N}"[..24] });
         var clientId = (await client.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
-        var vac1 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Pos1", positionTemplateId = templateId, recruiterId = recruiter1 });
+        var vac1 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Pos1", positionTemplateId = templateId, recruiterId = recruiter1, salaryMin = 5000m, salaryMax = 8000m });
         var vac1Id = (await vac1.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
-        var vac2 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Pos2", positionTemplateId = templateId, recruiterId = recruiter2 });
+        var vac2 = await staff.PostAsJsonAsync("/api/vacancy", new { clientId, positionName = "Pos2", positionTemplateId = templateId, recruiterId = recruiter2, salaryMin = 5000m, salaryMax = 8000m });
         var vac2Id = (await vac2.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
 
         var app1 = await EnrolAsync(staff, NewDpi(), "Cand1", NewEmail(), vac1Id);
@@ -984,7 +988,8 @@ public sealed class CandidateTests : IntegrationTest
 
         var vacancy = await staff.PostAsJsonAsync("/api/vacancy", new
         {
-            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId
+            clientId, positionName = "Gerente", positionTemplateId = templateId, recruiterId,
+            salaryMin = 5000m, salaryMax = 8000m
         });
 
         return (await vacancy.Content.ReadFromJsonAsync<CreatedBody>())!.Id;

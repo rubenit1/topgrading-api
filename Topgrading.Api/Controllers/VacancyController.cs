@@ -71,7 +71,8 @@ public sealed class VacancyController : ApiControllerBase
     [HttpPut("{id:int}/open"), Authorize(Policy = Perm.VacancyUpdate)]
     public async Task<IActionResult> SetOpen(int id, [FromBody] VacancyOpenDto dto)
     {
-        var result = await _repo.SetVacancyOpenAsync(id, dto.Open!.Value, CurrentUserId);
+        var result = await _repo.SetVacancyOpenAsync(
+            id, dto.Open!.Value, CurrentUserId, dto.CloseReasonId, dto.FinalSalary);
         if (!Succeeded(result)) return Problem(result);
 
         await _auth.WriteAuditAsync(
