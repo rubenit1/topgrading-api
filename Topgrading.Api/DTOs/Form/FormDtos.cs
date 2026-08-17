@@ -54,24 +54,8 @@ public sealed record SaveEducationDto : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        // For level 1 (Diversificado): institution required, university_id must be null
-        if (EducationLevelId == 1)
-        {
-            if (UniversityId is not null)
-                yield return new ValidationResult("Diversificado cannot have a university.", [nameof(UniversityId)]);
-
-            if (string.IsNullOrWhiteSpace(Institution))
-                yield return new ValidationResult("Institution is required for Diversificado.", [nameof(Institution)]);
-        }
-        else
-        {
-            // For higher levels: exactly one of UniversityId or Institution
-            if (UniversityId is not null && !string.IsNullOrWhiteSpace(Institution))
-                yield return new ValidationResult("Provide either a university from the list or a custom institution name, not both.", [nameof(UniversityId), nameof(Institution)]);
-
-            if (UniversityId is null && string.IsNullOrWhiteSpace(Institution))
-                yield return new ValidationResult("Institution or university is required.", [nameof(UniversityId), nameof(Institution)]);
-        }
+        // Level-specific institution vs university validation is handled by SQL (fn_form_save_education)
+        // by level name, avoiding hardcoded numeric IDs in the DTO.
 
         // Term regime and term number must be both null or both provided
         if ((TermRegime is null) != (TermNumber is null))
