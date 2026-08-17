@@ -59,6 +59,10 @@ public static class AuditAction
     public const string CandidatePhotoDeleted  = "CANDIDATE_PHOTO_DELETED";
     public const string CandidatePhotoViewed   = "CANDIDATE_PHOTO_VIEWED";
     public const string SnapshotGenerated      = "SNAPSHOT_GENERATED";
+    public const string UniversityCreated      = "UNIVERSITY_CREATED";
+    public const string UniversityUpdated      = "UNIVERSITY_UPDATED";
+    public const string UniversityDeactivated  = "UNIVERSITY_DEACTIVATED";
+    public const string UniversityReactivated  = "UNIVERSITY_REACTIVATED";
 }
 
 /// <summary>
@@ -87,4 +91,5 @@ public static class AuditEntity
     public const string Vacancy            = "vacancy";
     public const string Candidate          = "candidate";
     public const string Application        = "application";
+    public const string University         = "university";
 }

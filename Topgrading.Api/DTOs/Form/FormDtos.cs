@@ -17,29 +17,72 @@ public sealed record MyApplicationDto
 
 public sealed record FormEducationDto
 {
-    public int?    Id               { get; init; }
-    public short   EducationLevelId { get; init; }
-    public string  LevelName        { get; init; } = string.Empty;
-    public bool    Required         { get; init; }
-    public string? Institution      { get; init; }
-    public string? ProgramName      { get; init; }
-    public string? Progress         { get; init; }
+    public int?    Id                 { get; init; }
+    public short   EducationLevelId   { get; init; }
+    public string  LevelName          { get; init; } = string.Empty;
+    public bool    Required           { get; init; }
+    public short?  UniversityId       { get; init; }
+    public string? UniversityName     { get; init; }
+    public string? Institution        { get; init; }
+    public string? ProgramName        { get; init; }
+    public short?  EducationStatusId  { get; init; }
+    public string? StatusName         { get; init; }
+    public bool?   NeedsTerm          { get; init; }
+    public string? TermRegime         { get; init; }
+    public short?  TermNumber         { get; init; }
 }
 
-public sealed record SaveEducationDto
+public sealed record SaveEducationDto : IValidatableObject
 {
     [Required, Range(1, short.MaxValue)]
     public short EducationLevelId { get; init; }
 
-    [Required, MaxLength(200)]
-    public string Institution { get; init; } = string.Empty;
+    public short? UniversityId { get; init; }
+
+    [MaxLength(200)]
+    public string? Institution { get; init; }
 
     [Required, MaxLength(200)]
     public string ProgramName { get; init; } = string.Empty;
 
-    /// <summary>"pensum cerrado", "en curso" — free text, only meaningful for the optional levels.</summary>
-    [MaxLength(120)]
-    public string? Progress { get; init; }
+    public short? EducationStatusId { get; init; }
+
+    [RegularExpression("^[ST]$", ErrorMessage = "Term regime must be S (semester) or T (trimester).")]
+    public string? TermRegime { get; init; }
+
+    public short? TermNumber { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        // For level 1 (Diversificado): institution required, university_id must be null
+        if (EducationLevelId == 1)
+        {
+            if (UniversityId is not null)
+                yield return new ValidationResult("Diversificado cannot have a university.", [nameof(UniversityId)]);
+
+            if (string.IsNullOrWhiteSpace(Institution))
+                yield return new ValidationResult("Institution is required for Diversificado.", [nameof(Institution)]);
+        }
+        else
+        {
+            // For higher levels: exactly one of UniversityId or Institution
+            if (UniversityId is not null && !string.IsNullOrWhiteSpace(Institution))
+                yield return new ValidationResult("Provide either a university from the list or a custom institution name, not both.", [nameof(UniversityId), nameof(Institution)]);
+
+            if (UniversityId is null && string.IsNullOrWhiteSpace(Institution))
+                yield return new ValidationResult("Institution or university is required.", [nameof(UniversityId), nameof(Institution)]);
+        }
+
+        // Term regime and term number must be both null or both provided
+        if ((TermRegime is null) != (TermNumber is null))
+            yield return new ValidationResult("Both term regime and term number are required when specifying term progress.", [nameof(TermRegime), nameof(TermNumber)]);
+
+        if (TermRegime == "S" && (TermNumber < 1 || TermNumber > 10))
+            yield return new ValidationResult("Semester must be between 1 and 10.", [nameof(TermNumber)]);
+
+        if (TermRegime == "T" && (TermNumber < 1 || TermNumber > 20))
+            yield return new ValidationResult("Trimester must be between 1 and 20.", [nameof(TermNumber)]);
+    }
 }
 
 public sealed record FormJobDto
@@ -119,6 +162,10 @@ public sealed record SaveJobDto : IValidatableObject
 
 public sealed record SaveSalaryExpectationDto
 {
+    // Deliberately NOT [Required]: null clears the field, which the wizard needs while the
+    // candidate is still filling the form (see Candidate_can_clear_salary_expectation_with_null).
+    // Being mandatory is enforced at submit time by fn_form_blockers, not here — adding
+    // [Required] would also make validation answer 400 before the ownership check reaches 404.
     [Range(0.01, 99999999.99)]
     public decimal? SalaryExpectation { get; init; }
 }

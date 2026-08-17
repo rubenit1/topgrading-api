@@ -153,7 +153,7 @@ public sealed class FoundationTests : IntegrationTest
             "trainability", "position_template", "position_template_competency",
             "client", "vacancy", "vacancy_competency", "vacancy_culture_question",
             "candidate", "application", "application_status",
-            "education", "education_level", "job", "leaving_reason", "supervisor_rating",
+            "education", "education_level", "university", "education_status", "education_level_status", "job", "leaving_reason", "supervisor_rating",
             "job_interview", "application_competency_score", "application_competency_answer",
             "application_culture_answer", "application_evaluation", "application_flag", "flag_type"
         ];

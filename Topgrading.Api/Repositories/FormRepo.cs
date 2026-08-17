@@ -32,7 +32,7 @@ public sealed class FormRepo
     {
         using var conn = Open();
         return (await conn.QueryAsync<MyApplicationDto>(
-            "SELECT * FROM fn_form_applications(@candidateId)", new { candidateId })).ToList();
+            "SELECT * FROM fn_form_my_applications(@candidateId)", new { candidateId })).ToList();
     }
 
     /// <summary>One round trip to answer "is this theirs, and can they still write to it?".</summary>
@@ -80,11 +80,19 @@ public sealed class FormRepo
         using var conn = Open();
         return (await conn.QueryFirstOrDefaultAsync<ProcMsg>(
             @"SELECT * FROM fn_form_save_education(@applicationId, @candidateId, @educationLevelId,
-                                                   @institution, @programName, @progress)",
+                                                   @universityId, @institution, @programName,
+                                                   @educationStatusId, @termRegime::char(1), @termNumber)",
             new
             {
-                applicationId, candidateId, educationLevelId = dto.EducationLevelId,
-                institution = dto.Institution, programName = dto.ProgramName, progress = dto.Progress
+                applicationId,
+                candidateId,
+                educationLevelId  = dto.EducationLevelId,
+                universityId      = dto.UniversityId,
+                institution       = dto.Institution,
+                programName       = dto.ProgramName,
+                educationStatusId = dto.EducationStatusId,
+                termRegime        = dto.TermRegime,
+                termNumber        = dto.TermNumber
             }))!;
     }
 
@@ -242,4 +250,3 @@ public sealed class FormRepo
 }
 
 public sealed record SavePhotoResultRow(string? Message, int? Code, string? OldPhotoPath);
-

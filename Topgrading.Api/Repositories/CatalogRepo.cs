@@ -2,11 +2,13 @@ using Dapper;
 using Npgsql;
 using Topgrading.Api.DTOs.Competency;
 using Topgrading.Api.DTOs.PositionTemplate;
+using Topgrading.Api.DTOs.University;
 
 namespace Topgrading.Api.Repositories;
 
 /// <summary>
-/// Competency catalogue, question bank, position templates and the read-only lookup lists.
+/// Competency catalogue, question bank, position templates, university catalogue,
+/// and the read-only lookup lists.
 /// The option travels as text with an explicit cast, so the call never depends on how the
 /// driver happens to map a CLR char.
 /// </summary>
@@ -22,6 +24,9 @@ public sealed class CatalogRepo
 
     private const string TemplateFn =
         "SELECT * FROM fn_crud_position_template(@option::char(1), @id, @name, @actorId)";
+
+    private const string UniversityFn =
+        "SELECT * FROM fn_crud_university(@option::char(1), @id::smallint, @name::varchar, @includeInactive::boolean, @actorId::integer)";
 
     private readonly string _cs;
 
@@ -178,6 +183,59 @@ public sealed class CatalogRepo
         return new ProcMsg(row?.Message, row?.Code);
     }
 
+    // ---------------------------------------------------------------- universities
+
+    public async Task<(ProcMsg Result, short? Id)> CreateUniversityAsync(
+        UniversityCreateDto dto, int actorId)
+    {
+        using var conn = Open();
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
+            UniversityFn, new { option = "C", id = (short?)null, name = dto.Name, includeInactive = false, actorId });
+
+        return (new ProcMsg(row?.Message, row?.Code), (short?)row?.Id);
+    }
+
+    public async Task<IEnumerable<UniversityDto>> ListUniversitiesAsync(bool includeInactive)
+    {
+        using var conn = Open();
+        return await conn.QueryAsync<UniversityDto>(
+            UniversityFn, new { option = "R", id = (short?)null, name = (string?)null, includeInactive, actorId = (int?)null });
+    }
+
+    public async Task<UniversityDto?> GetUniversityAsync(short id, bool includeInactive = false)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<UniversityDto>(
+            UniversityFn, new { option = "I", id, name = (string?)null, includeInactive, actorId = (int?)null });
+    }
+
+    public async Task<ProcMsg> UpdateUniversityAsync(short id, UniversityUpdateDto dto, int actorId)
+    {
+        using var conn = Open();
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
+            UniversityFn, new { option = "U", id, name = dto.Name, includeInactive = false, actorId });
+
+        return new ProcMsg(row?.Message, row?.Code);
+    }
+
+    public async Task<ProcMsg> DeactivateUniversityAsync(short id, int actorId)
+    {
+        using var conn = Open();
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
+            UniversityFn, new { option = "D", id, name = (string?)null, includeInactive = false, actorId });
+
+        return new ProcMsg(row?.Message, row?.Code);
+    }
+
+    public async Task<ProcMsg> ReactivateUniversityAsync(short id, int actorId)
+    {
+        using var conn = Open();
+        var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(
+            UniversityFn, new { option = "A", id, name = (string?)null, includeInactive = false, actorId });
+
+        return new ProcMsg(row?.Message, row?.Code);
+    }
+
     // ---------------------------------------------------------------- lookup lists
 
     public async Task<IEnumerable<CatalogItemDto>> ListCatalogAsync(string catalog)
@@ -185,5 +243,12 @@ public sealed class CatalogRepo
         using var conn = Open();
         return await conn.QueryAsync<CatalogItemDto>(
             "SELECT * FROM fn_catalog_list(@catalog)", new { catalog });
+    }
+
+    public async Task<IEnumerable<EducationLevelStatusDto>> ListEducationLevelStatusesAsync(short? levelId = null)
+    {
+        using var conn = Open();
+        return await conn.QueryAsync<EducationLevelStatusDto>(
+            "SELECT * FROM fn_education_level_status_list(@levelId)", new { levelId });
     }
 }

@@ -155,8 +155,6 @@ AS $$
 BEGIN
     IF p_catalog = 'LEAVING_REASON' THEN
         RETURN QUERY
-            -- `extra` used to carry the English label of the source methodology. That column
-            -- was dropped in V012 and nothing read it, so this catalogue has no extra datum.
             SELECT lr.code::varchar, lr.label, NULL::varchar, NULL::smallint
             FROM leaving_reason lr WHERE lr.active ORDER BY lr.code;
 
@@ -189,6 +187,36 @@ BEGIN
         RETURN QUERY
             SELECT f.code, f.name, NULL::varchar, NULL::smallint
             FROM flag_type f WHERE f.active ORDER BY f.code;
+
+    ELSIF p_catalog = 'UNIVERSITY' THEN
+        RETURN QUERY
+            SELECT u.id::varchar, u.name, NULL::varchar, NULL::smallint
+            FROM university u WHERE u.active ORDER BY u.name;
+
+    ELSIF p_catalog = 'EDUCATION_STATUS' THEN
+        RETURN QUERY
+            SELECT es.id::varchar, es.name, es.needs_term::varchar, es.sort_order
+            FROM education_status es WHERE es.active ORDER BY es.sort_order;
     END IF;
 END;
+$$;
+
+-- Valid statuses per education level (source of truth for level dropdown)
+CREATE OR REPLACE FUNCTION fn_education_level_status_list(p_level_id smallint DEFAULT NULL)
+RETURNS TABLE (
+    education_level_id  smallint,
+    education_status_id smallint,
+    status_name         varchar,
+    needs_term          boolean,
+    sort_order          smallint
+)
+LANGUAGE sql
+AS $$
+    SELECT els.education_level_id, es.id, es.name, es.needs_term, es.sort_order
+    FROM education_level_status els
+    JOIN education_status es ON es.id = els.education_status_id
+    JOIN education_level el ON el.id = els.education_level_id
+    WHERE es.active AND el.active
+      AND (p_level_id IS NULL OR els.education_level_id = p_level_id)
+    ORDER BY els.education_level_id, es.sort_order;
 $$;

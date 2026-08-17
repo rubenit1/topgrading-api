@@ -12,14 +12,12 @@ namespace Topgrading.Api.Controllers;
 public sealed class CatalogController : ApiControllerBase
 {
     /// <summary>
-    /// The three lists the candidate's own form is built from: why they left each job, how their
-    /// supervisor would have rated them, and the education levels. SUPERVISOR_RATING is here
-    /// because the candidate is the one who answers it — the scale and its labels are the field's
-    /// options, and hiding them would leave the wizard rendering bare codes.
+    /// Lists the candidate's own form is built from: why they left each job, how their
+    /// supervisor would have rated them, education levels, universities, and education statuses.
     /// </summary>
     private static readonly HashSet<string> CandidateVisible = new(StringComparer.OrdinalIgnoreCase)
     {
-        "LEAVING_REASON", "EDUCATION_LEVEL", "SUPERVISOR_RATING"
+        "LEAVING_REASON", "EDUCATION_LEVEL", "SUPERVISOR_RATING", "UNIVERSITY", "EDUCATION_STATUS"
     };
 
     /// <summary>Internal lists: workflow states, flags and the competency taxonomy.</summary>
@@ -48,4 +46,16 @@ public sealed class CatalogController : ApiControllerBase
 
         return Ok(await _catalog.ListCatalogAsync(name.ToUpperInvariant()));
     }
+
+    /// <summary>
+    /// Returns valid education statuses for a given education level (or all levels if omitted).
+    /// Used by candidate wizards and staff viewers alike.
+    /// </summary>
+    [HttpGet("education-levels/statuses")]
+    public async Task<ActionResult<IEnumerable<EducationLevelStatusDto>>> AllLevelStatuses()
+        => Ok(await _catalog.ListEducationLevelStatusesAsync());
+
+    [HttpGet("education-levels/{levelId:int}/statuses")]
+    public async Task<ActionResult<IEnumerable<EducationLevelStatusDto>>> LevelStatuses(short levelId)
+        => Ok(await _catalog.ListEducationLevelStatusesAsync(levelId));
 }

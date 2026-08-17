@@ -48,3 +48,21 @@ public sealed record CatalogItemDto
     public string? Extra      { get; init; }
     public short?  SortOrder  { get; init; }
 }
+
+public sealed record EducationStatusDto
+{
+    public short  Id         { get; init; }
+    public string Name       { get; init; } = string.Empty;
+    public bool   NeedsTerm  { get; init; }
+    public short  SortOrder  { get; init; }
+    public bool   Active     { get; init; }
+}
+
+public sealed record EducationLevelStatusDto
+{
+    public short  EducationLevelId   { get; init; }
+    public short  EducationStatusId  { get; init; }
+    public string StatusName         { get; init; } = string.Empty;
+    public bool   NeedsTerm          { get; init; }
+    public short  SortOrder          { get; init; }
+}

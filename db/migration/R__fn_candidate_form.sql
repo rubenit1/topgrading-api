@@ -1,21 +1,24 @@
 -- R__fn_candidate_form.sql
--- The professional history the candidate fills in, saved page by page and frozen at submit.
+-- The candidate's self-service questionnaire: education, professional history, salary expectation,
+-- terms acceptance, and submission.
 --
--- Every function here takes the candidate id resolved from the token, never a caller-supplied
--- one, and re-checks ownership itself. The API filter already enforces it; this is the second
--- lock on the same door, because everything below is the candidate's own PII.
+-- All functions take both application_id and candidate_id: the caller's identity is always
+-- checked against the application, so one candidate can never read or write another's process.
 --
 -- Error codes returned (registry: Helpers/ErrorCode.cs):
---   40001  invalid payload
---   40002  inconsistent dates
---   40401  application not found, or not this candidate's
---   40902  application already submitted — no more writing
---   42201  business rule (required study level missing, TORC incomplete)
+--   40001  invalid payload (missing required field, invalid date range, etc.)
+--   40002  invalid date logic (end before start, future dates, still-employed mismatch)
+--   40401  application not found or not owned by candidate
+--   40902  application already submitted (write refused)
+--   42201  business rule failed (incomplete TORC supervisor details; cannot submit with
+--          missing required sections)
+--
+-- A closed vacancy is NOT a distinct code: it answers 40401, so the candidate cannot probe it.
 
--- ---------------------------------------------------------------- guard
--- Resolves the application only if it belongs to this candidate and is still open for writing.
--- Ownership and state fail the same way on purpose: a candidate poking at another person's id
--- must not be able to tell "not yours" from "already submitted".
+-- ---------------------------------------------------------------- application writability
+-- The single gate used by every save endpoint. Returns (application_id, code):
+--   (id, NULL)   -> allowed
+--   (NULL, code) -> refused, with the specific error code
 CREATE OR REPLACE FUNCTION fn_form_writable_application(
     p_application_id integer,
     p_candidate_id   integer
@@ -25,29 +28,43 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
     v_submitted timestamptz;
+    v_vacancy   integer;
+    v_open      boolean;
 BEGIN
-    -- FOR UPDATE OF a serialises every write path on this application, not just the submit.
-    -- Without it two concurrent submits both read submitted_at as NULL, both proceed, and the
-    -- inconsistency flags end up duplicated on the candidate's file.
+    -- FOR NO KEY UPDATE serialises every write path on this application, not just the submit.
+    -- Without it a save and a submit racing each other both read submitted_at as NULL: the
+    -- submit freezes the file, the save lands after it, and the expedient no longer matches
+    -- what was declared sent. The lock is what makes "submitted means frozen" true.
     --
-    -- vacancy.open is part of the filter (ARQUITECTURA §5.4): a candidate must not keep
-    -- editing — or submit — into a process the recruiter already closed. It fails as 404 like
-    -- ownership does, because it is not a state they should be able to probe.
-    SELECT a.submitted_at INTO v_submitted
+    -- The locking statement carries NO JOIN, deliberately. Under READ COMMITTED the loser
+    -- re-evaluates its plan against the updated row but reuses the rows it already read from
+    -- the other side of a join, so joining `vacancy` here reports "not found" for an
+    -- application that exists. Lock first, read the vacancy in a separate statement.
+    SELECT a.submitted_at, a.vacancy_id INTO v_submitted, v_vacancy
       FROM application a
-      JOIN vacancy v ON v.id = a.vacancy_id
      WHERE a.id = p_application_id
        AND a.candidate_id = p_candidate_id
-       AND a.active AND v.active AND v.open
-       FOR UPDATE OF a;
+       AND a.active
+       FOR NO KEY UPDATE;
 
     IF NOT FOUND THEN
+        RETURN QUERY SELECT NULL::integer, 40401;   -- not found or not owned
+        RETURN;
+    END IF;
+
+    SELECT v.active AND v.open INTO v_open
+      FROM vacancy v
+     WHERE v.id = v_vacancy;
+
+    -- Checked before the submitted_at branch: a closed vacancy is not a state the candidate
+    -- should be able to probe, so it looks absent rather than answering about the file.
+    IF NOT COALESCE(v_open, false) THEN
         RETURN QUERY SELECT NULL::integer, 40401;
         RETURN;
     END IF;
 
     IF v_submitted IS NOT NULL THEN
-        RETURN QUERY SELECT NULL::integer, 40902;
+        RETURN QUERY SELECT NULL::integer, 40902;   -- already submitted
         RETURN;
     END IF;
 
@@ -55,10 +72,13 @@ BEGIN
 END;
 $$;
 
--- ---------------------------------------------------------------- the candidate's own view
--- Returns the applications this candidate may work on, newest first. The open one is the one
--- the wizard loads; the closed ones stay readable so they can see what they sent.
-CREATE OR REPLACE FUNCTION fn_form_applications(p_candidate_id integer)
+-- ---------------------------------------------------------------- review and reads
+-- Renamed from fn_form_applications. The old name has to be dropped explicitly: a repeatable
+-- migration only ever creates the new one, so on any already-migrated database the previous
+-- function would survive as callable dead surface that nobody maintains.
+DROP FUNCTION IF EXISTS fn_form_applications(integer);
+
+CREATE OR REPLACE FUNCTION fn_form_my_applications(p_candidate_id integer)
 RETURNS TABLE (
     application_id integer,
     vacancy_id     integer,
@@ -80,28 +100,41 @@ AS $$
     ORDER BY a.created_at DESC;
 $$;
 
+DROP FUNCTION IF EXISTS fn_form_education_list(integer, integer);
+
 CREATE OR REPLACE FUNCTION fn_form_education_list(
     p_application_id integer,
     p_candidate_id   integer
 )
 RETURNS TABLE (
-    id                 integer,
-    education_level_id smallint,
-    level_name         varchar,
-    required           boolean,
-    institution        varchar,
-    program_name       varchar,
-    progress           varchar
+    id                  integer,
+    education_level_id  smallint,
+    level_name          varchar,
+    required            boolean,
+    university_id       smallint,
+    university_name     varchar,
+    institution         varchar,
+    program_name        varchar,
+    education_status_id smallint,
+    status_name         varchar,
+    needs_term          boolean,
+    term_regime         char(1),
+    term_number         smallint
 )
 LANGUAGE sql
 AS $$
     -- Every level is returned, filled or not, so the wizard renders the whole section and the
     -- candidate can see what is still missing.
-    SELECT e.id, el.id, el.name, el.required, e.institution, e.program_name, e.progress
+    SELECT e.id, el.id, el.name, el.required,
+           e.university_id, u.name, e.institution, e.program_name,
+           e.education_status_id, es.name, es.needs_term,
+           e.term_regime, e.term_number
     FROM education_level el
     LEFT JOIN education e
            ON e.education_level_id = el.id
           AND e.application_id = p_application_id
+    LEFT JOIN university u ON u.id = e.university_id
+    LEFT JOIN education_status es ON es.id = e.education_status_id
     WHERE el.active
       AND EXISTS (SELECT 1 FROM application a
                    WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active)
@@ -142,20 +175,28 @@ $$;
 -- ---------------------------------------------------------------- page saves
 -- Upsert by level: the wizard saves the whole education page on every step forward, and the
 -- candidate may go back and correct it any number of times before submitting.
+DROP FUNCTION IF EXISTS fn_form_save_education(integer, integer, smallint, varchar, varchar, varchar);
+DROP FUNCTION IF EXISTS fn_form_save_education(integer, integer, smallint, smallint, varchar, varchar, smallint, char, smallint);
+
 CREATE OR REPLACE FUNCTION fn_form_save_education(
-    p_application_id    integer,
-    p_candidate_id      integer,
-    p_education_level_id smallint,
-    p_institution       varchar,
-    p_program_name      varchar,
-    p_progress          varchar
+    p_application_id      integer,
+    p_candidate_id        integer,
+    p_education_level_id  smallint,
+    p_university_id       smallint DEFAULT NULL,
+    p_institution         varchar  DEFAULT NULL,
+    p_program_name        varchar  DEFAULT NULL,
+    p_education_status_id smallint DEFAULT NULL,
+    p_term_regime         char(1)  DEFAULT NULL,
+    p_term_number         smallint DEFAULT NULL
 )
 RETURNS TABLE (message varchar, code integer)
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    v_app  integer;
-    v_code integer;
+    v_app        integer;
+    v_code       integer;
+    v_level_name varchar;
+    v_needs_term boolean;
 BEGIN
     -- Checked on the identifier, not on the absence of a code: a guard that returned no row at
     -- all would leave v_code NULL and read as "allowed".
@@ -167,26 +208,110 @@ BEGIN
         RETURN;
     END IF;
 
-    IF p_institution IS NULL OR btrim(p_institution) = ''
-       OR p_program_name IS NULL OR btrim(p_program_name) = '' THEN
-        RETURN QUERY SELECT 'Institution and programme are required.'::varchar, 40001;
-        RETURN;
-    END IF;
+    SELECT el.name INTO v_level_name
+      FROM education_level el
+     WHERE el.id = p_education_level_id AND el.active;
 
-    IF NOT EXISTS (SELECT 1 FROM education_level el
-                    WHERE el.id = p_education_level_id AND el.active) THEN
+    IF v_level_name IS NULL THEN
         RETURN QUERY SELECT 'Unknown education level.'::varchar, 40001;
         RETURN;
     END IF;
 
-    INSERT INTO education (application_id, education_level_id, institution, program_name, progress)
-    VALUES (p_application_id, p_education_level_id, btrim(p_institution),
-            btrim(p_program_name), NULLIF(btrim(COALESCE(p_progress, '')), ''))
+    IF p_program_name IS NULL OR btrim(p_program_name) = '' THEN
+        RETURN QUERY SELECT 'Programme name is required.'::varchar, 40001;
+        RETURN;
+    END IF;
+
+    -- Institution / University rules:
+    IF v_level_name = 'Diversificado' THEN
+        IF p_university_id IS NOT NULL THEN
+            RETURN QUERY SELECT 'Diversificado cannot have a university.'::varchar, 40001;
+            RETURN;
+        END IF;
+        IF p_institution IS NULL OR btrim(p_institution) = '' THEN
+            RETURN QUERY SELECT 'Institution is required for Diversificado.'::varchar, 40001;
+            RETURN;
+        END IF;
+    ELSE
+        -- Higher education (Licenciatura, Maestría, etc.): exactly one of university_id or custom institution
+        IF p_university_id IS NOT NULL AND (p_institution IS NOT NULL AND btrim(p_institution) <> '') THEN
+            RETURN QUERY SELECT 'Provide either a university from the list or a custom institution name, not both.'::varchar, 40001;
+            RETURN;
+        END IF;
+        IF p_university_id IS NULL AND (p_institution IS NULL OR btrim(p_institution) = '') THEN
+            RETURN QUERY SELECT 'Institution or university is required.'::varchar, 40001;
+            RETURN;
+        END IF;
+        IF p_university_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM university u WHERE u.id = p_university_id AND u.active) THEN
+            RETURN QUERY SELECT 'Unknown or inactive university.'::varchar, 40001;
+            RETURN;
+        END IF;
+    END IF;
+
+    -- Status & Term progress validation (optional in drafts, but if provided, must be coherent)
+    IF p_education_status_id IS NOT NULL THEN
+        SELECT es.needs_term INTO v_needs_term
+          FROM education_level_status els
+          JOIN education_status es ON es.id = els.education_status_id
+         WHERE els.education_level_id = p_education_level_id
+           AND els.education_status_id = p_education_status_id
+           AND es.active;
+
+        IF v_needs_term IS NULL THEN
+            RETURN QUERY SELECT 'Status is not valid for this education level.'::varchar, 40001;
+            RETURN;
+        END IF;
+
+        IF v_needs_term THEN
+            IF p_term_regime IS NOT NULL OR p_term_number IS NOT NULL THEN
+                IF p_term_regime IS NULL OR p_term_number IS NULL THEN
+                    RETURN QUERY SELECT 'Both term regime and term number are required.'::varchar, 40001;
+                    RETURN;
+                END IF;
+                IF p_term_regime NOT IN ('S', 'T') THEN
+                    RETURN QUERY SELECT 'Term regime must be S (semester) or T (trimester).'::varchar, 40001;
+                    RETURN;
+                END IF;
+                IF p_term_regime = 'S' AND (p_term_number < 1 OR p_term_number > 10) THEN
+                    RETURN QUERY SELECT 'Semester must be between 1 and 10.'::varchar, 40001;
+                    RETURN;
+                END IF;
+                -- A trimester is 4 per year, so five years of study is 20 — not 15.
+                IF p_term_regime = 'T' AND (p_term_number < 1 OR p_term_number > 20) THEN
+                    RETURN QUERY SELECT 'Trimester must be between 1 and 20.'::varchar, 40001;
+                    RETURN;
+                END IF;
+            END IF;
+        ELSE
+            IF p_term_regime IS NOT NULL OR p_term_number IS NOT NULL THEN
+                RETURN QUERY SELECT 'Term regime and number must be omitted for this status.'::varchar, 40001;
+                RETURN;
+            END IF;
+        END IF;
+    ELSE
+        IF p_term_regime IS NOT NULL OR p_term_number IS NOT NULL THEN
+            RETURN QUERY SELECT 'Term cannot be set without an education status.'::varchar, 40001;
+            RETURN;
+        END IF;
+    END IF;
+
+    INSERT INTO education (
+        application_id, education_level_id, university_id, institution,
+        program_name, education_status_id, term_regime, term_number, updated_at
+    )
+    VALUES (
+        p_application_id, p_education_level_id, p_university_id,
+        NULLIF(btrim(p_institution), ''), btrim(p_program_name),
+        p_education_status_id, p_term_regime, p_term_number, now()
+    )
     ON CONFLICT (application_id, education_level_id) DO UPDATE
-        SET institution  = EXCLUDED.institution,
-            program_name = EXCLUDED.program_name,
-            progress     = EXCLUDED.progress,
-            updated_at   = now();
+        SET university_id       = EXCLUDED.university_id,
+            institution         = EXCLUDED.institution,
+            program_name        = EXCLUDED.program_name,
+            education_status_id = EXCLUDED.education_status_id,
+            term_regime         = EXCLUDED.term_regime,
+            term_number         = EXCLUDED.term_number,
+            updated_at          = now();
 
     RETURN QUERY SELECT 'Saved.'::varchar, NULL::integer;
 END;
@@ -233,8 +358,8 @@ CREATE OR REPLACE FUNCTION fn_form_save_job(
     p_start_date             date,
     p_end_date               date,
     p_monthly_salary         numeric,
-    p_leaving_reason_code    char,
-    p_supervisor_rating_code char,
+    p_leaving_reason_code    char(1),
+    p_supervisor_rating_code char(1),
     p_supervisor_name        varchar,
     p_supervisor_title       varchar,
     p_supervisor_phone       varchar,
@@ -247,8 +372,6 @@ DECLARE
     v_app  integer;
     v_code integer;
 BEGIN
-    -- Checked on the identifier, not on the absence of a code: a guard that returned no row at
-    -- all would leave v_code NULL and read as "allowed".
     SELECT g.application_id, g.code INTO v_app, v_code
       FROM fn_form_writable_application(p_application_id, p_candidate_id) g;
 
@@ -257,6 +380,15 @@ BEGIN
         RETURN;
     END IF;
 
+    IF p_sort_order NOT BETWEEN 1 AND 5 THEN
+        RETURN QUERY SELECT 'A history holds at most five jobs.'::varchar, 40001;
+        RETURN;
+    END IF;
+
+    -- The four NOT NULL columns are checked here too, not just in the DTO: without them a null
+    -- slips past the date and leaving-reason guards below (NULL comparisons are never true),
+    -- reaches the INSERT, and comes back as a constraint violation — a 500 where the caller
+    -- should have received 40001.
     IF p_company_name IS NULL OR btrim(p_company_name) = ''
        OR p_position_name IS NULL OR btrim(p_position_name) = ''
        OR p_start_date IS NULL OR p_monthly_salary IS NULL
@@ -339,8 +471,6 @@ DECLARE
     v_app  integer;
     v_code integer;
 BEGIN
-    -- Checked on the identifier, not on the absence of a code: a guard that returned no row at
-    -- all would leave v_code NULL and read as "allowed".
     SELECT g.application_id, g.code INTO v_app, v_code
       FROM fn_form_writable_application(p_application_id, p_candidate_id) g;
 
@@ -440,12 +570,14 @@ CREATE OR REPLACE FUNCTION fn_form_blockers(
 RETURNS TABLE (blocker varchar)
 LANGUAGE sql
 AS $$
+    -- 1. At least one job
     SELECT 'At least one job is required.'::varchar
      WHERE EXISTS (SELECT 1 FROM application a
                     WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active)
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.application_id = p_application_id)
 
     UNION ALL
+    -- 2. Required education levels (e.g. Diversificado)
     SELECT (el.name || ' is required.')::varchar
       FROM education_level el
      WHERE el.active AND el.required
@@ -456,12 +588,43 @@ AS $$
                           AND e.education_level_id = el.id)
 
     UNION ALL
+    -- 3. Education status on all filled education levels
+    SELECT ('Education status is required for ' || el.name || '.')::varchar
+      FROM education e
+      JOIN education_level el ON el.id = e.education_level_id
+     WHERE e.application_id = p_application_id
+       AND e.education_status_id IS NULL
+       AND EXISTS (SELECT 1 FROM application a
+                    WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active)
+
+    UNION ALL
+    -- 4. Term progress on statuses that need term progress
+    SELECT ('Term progress is required for ' || el.name || '.')::varchar
+      FROM education e
+      JOIN education_level el ON el.id = e.education_level_id
+      JOIN education_status es ON es.id = e.education_status_id
+     WHERE e.application_id = p_application_id
+       AND es.needs_term
+       AND (e.term_regime IS NULL OR e.term_number IS NULL)
+       AND EXISTS (SELECT 1 FROM application a
+                    WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active)
+
+    UNION ALL
+    -- 5. Salary expectation
+    SELECT 'Salary expectation is required.'::varchar
+      FROM application a
+     WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
+       AND (a.salary_expectation IS NULL OR a.salary_expectation <= 0)
+
+    UNION ALL
+    -- 6. Consent declaration
     SELECT 'The consent declaration has not been accepted.'::varchar
       FROM application a
      WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
        AND a.consent_accepted_at IS NULL
 
     UNION ALL
+    -- 7. Terms and conditions
     SELECT 'The terms and conditions have not been accepted.'::varchar
       FROM application a
      WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
@@ -524,9 +687,9 @@ BEGIN
     -- itself conditional means a second submit can never re-stamp an application that is
     -- already sent.
     UPDATE application a
-       SET submitted_at = now(),
+       SET submitted_at = clock_timestamp(),
            status_id    = (SELECT s.id FROM application_status s WHERE s.code = 'COMPLETED'),
-           updated_at   = now()
+           updated_at   = clock_timestamp()
      WHERE a.id = p_application_id AND a.submitted_at IS NULL;
 
     GET DIAGNOSTICS v_stamped = ROW_COUNT;
@@ -682,5 +845,3 @@ BEGIN
     RETURN QUERY SELECT v_path, NULL::integer;
 END;
 $$;
-
-

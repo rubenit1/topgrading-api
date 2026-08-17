@@ -39,6 +39,8 @@ public sealed class CatalogTests : IntegrationTest
     [InlineData("LEAVING_REASON")]
     [InlineData("EDUCATION_LEVEL")]
     [InlineData("SUPERVISOR_RATING")]
+    [InlineData("UNIVERSITY")]
+    [InlineData("EDUCATION_STATUS")]
     public async Task A_candidate_reads_the_catalogues_their_own_form_needs(string name)
     {
         // These are fields of the professional history the candidate fills in themselves. The
@@ -188,7 +190,7 @@ public sealed class CatalogTests : IntegrationTest
     [Theory]
     [InlineData("LEAVING_REASON", 5)]
     [InlineData("SUPERVISOR_RATING", 6)]
-    [InlineData("EDUCATION_LEVEL", 3)]
+    [InlineData("EDUCATION_LEVEL", 4)]   // Diversificado, Licenciatura, Maestría, Posgrado
     [InlineData("APPLICATION_STATUS", 8)]
     [InlineData("COMPETENCY_CATEGORY", 6)]
     [InlineData("TRAINABILITY", 3)]

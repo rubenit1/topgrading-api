@@ -134,7 +134,10 @@ public sealed class FormTests : IntegrationTest
 
         var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
 
-        Assert.Equal(3, review!.Education.Length);
+        // Derived from the catalogue, not hardcoded: the point of the test is "every level is
+        // listed", and a literal would just have to be edited each time a level is added.
+        var levelCount = await QuerySingleAsync<int>("SELECT count(*) FROM education_level WHERE active");
+        Assert.Equal(levelCount, review!.Education.Length);
         Assert.All(review.Education, e => Assert.Null(e.Id));
         Assert.Single(review.Education.Where(e => e.Required));
     }
@@ -271,7 +274,7 @@ public sealed class FormTests : IntegrationTest
         var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
 
         Assert.False(review!.CanSubmit);
-        Assert.Equal(4, review.Blockers.Length);   // no jobs, required level missing, no consent, no terms
+        Assert.Equal(5, review.Blockers.Length);   // no jobs, required level missing, salary expectation, no consent, no terms
     }
 
     [Fact]
@@ -370,6 +373,71 @@ public sealed class FormTests : IntegrationTest
 
         Assert.Equal(HttpStatusCode.Conflict, closed.StatusCode);
         Assert.Equal(HttpStatusCode.OK, open.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_save_racing_the_submit_never_lands_after_the_file_is_frozen()
+    {
+        // The submit-vs-submit case below is guarded by the conditional UPDATE in fn_form_submit.
+        // This one is guarded only by the FOR NO KEY UPDATE in fn_form_writable_application:
+        // without that lock both requests read submitted_at as NULL, the submit freezes the file,
+        // and the save lands afterwards — leaving an expedient whose contents differ from what
+        // was declared sent. Asserted on stored timestamps, not on the HTTP codes, because
+        // either request may legitimately win the race.
+        var (client, applicationId, candidateId) = await SeedCandidateAsync();
+        var maestriaId = await QuerySingleAsync<short>("SELECT id FROM education_level WHERE name = 'Maestría'");
+        var cursandoId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Cursando'");
+        var galileoId  = await QuerySingleAsync<short>("SELECT id FROM university WHERE name = 'Universidad Galileo'");
+
+        await SaveJobAsync(client, applicationId, 1, ValidJob());
+        await FinishRequirementsAsync(client, applicationId);
+
+        // Connection 1: opens a transaction and checks writability (acquires FOR NO KEY UPDATE)
+        using var conn1 = _fixture.OpenConnection();
+        using var tx1   = conn1.BeginTransaction();
+        var guard = conn1.QueryFirst<(int? AppId, int? Code)>(
+            "SELECT * FROM fn_form_writable_application(@applicationId, @candidateId)",
+            new { applicationId, candidateId }, tx1);
+        Assert.Equal(applicationId, guard.AppId);
+        Assert.Null(guard.Code);
+
+        // Connection 2: attempts submit while Connection 1 holds the lock
+        var submitTask = Task.Run(async () =>
+        {
+            return await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        });
+
+        // Give submit task time to reach database and attempt to acquire the lock
+        await Task.Delay(100);
+
+        // With FOR NO KEY UPDATE, the submit task MUST be blocked waiting for tx1
+        Assert.False(submitTask.IsCompleted, "Submit should be blocked by the FOR NO KEY UPDATE lock.");
+
+        // Connection 1 writes education and commits
+        conn1.Execute(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, @educationLevelId, @universityId, NULL, @programName, @educationStatusId, @termRegime, @termNumber)",
+            new
+            {
+                applicationId, candidateId, educationLevelId = maestriaId, universityId = galileoId,
+                programName = "Maestría en Finanzas", educationStatusId = cursandoId, termRegime = "S", termNumber = (short)3
+            }, tx1);
+        tx1.Commit();
+
+        // Now submit finishes successfully
+        var submitResponse = await submitTask;
+        Assert.Equal(HttpStatusCode.OK, submitResponse.StatusCode);
+
+        var submittedAt = await QuerySingleAsync<DateTime?>(
+            "SELECT submitted_at FROM application WHERE id = @applicationId", new { applicationId });
+        Assert.NotNull(submittedAt);
+
+        var writesAfterFreeze = await QuerySingleAsync<int>(
+            """
+            SELECT count(*) FROM education
+             WHERE application_id = @applicationId AND updated_at > @submittedAt
+            """,
+            new { applicationId, submittedAt });
+        Assert.Equal(0, writesAfterFreeze);
     }
 
     [Fact]
@@ -584,12 +652,21 @@ public sealed class FormTests : IntegrationTest
 
     private async Task FinishRequirementsAsync(HttpClient client, int applicationId)
     {
+        var finalizadaId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Finalizada'");
         var education = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
         {
-            educationLevelId = await RequiredLevelIdAsync(),
-            institution = "USAC", programName = "Perito Contador"
+            educationLevelId  = await RequiredLevelIdAsync(),
+            institution       = "Colegio Guatemala",
+            programName       = "Perito Contador",
+            educationStatusId = finalizadaId
         });
         Assert.Equal(HttpStatusCode.OK, education.StatusCode);
+
+        var salary = await client.PutAsJsonAsync($"/api/form/{applicationId}/salary-expectation", new
+        {
+            salaryExpectation = 10000m
+        });
+        Assert.Equal(HttpStatusCode.OK, salary.StatusCode);
 
         var consent = await client.PostAsync($"/api/form/{applicationId}/consent", content: null);
         Assert.Equal(HttpStatusCode.OK, consent.StatusCode);
@@ -889,12 +966,21 @@ public sealed class FormTests : IntegrationTest
     {
         var (client, applicationId, _) = await SeedCandidateAsync();
         await SaveJobAsync(client, applicationId, 1, ValidJob());
+        var finalizadaId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Finalizada'");
         var education = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
         {
-            educationLevelId = await RequiredLevelIdAsync(),
-            institution = "USAC", programName = "Perito Contador"
+            educationLevelId  = await RequiredLevelIdAsync(),
+            institution       = "Colegio Guatemala",
+            programName       = "Perito Contador",
+            educationStatusId = finalizadaId
         });
         Assert.Equal(HttpStatusCode.OK, education.StatusCode);
+
+        var salary = await client.PutAsJsonAsync($"/api/form/{applicationId}/salary-expectation", new
+        {
+            salaryExpectation = 8500m
+        });
+        Assert.Equal(HttpStatusCode.OK, salary.StatusCode);
 
         // Before accepting consent & terms, review shows blockers and submit returns 422
         var reviewBefore = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
@@ -952,14 +1038,377 @@ public sealed class FormTests : IntegrationTest
         }
     }
 
+    // ---------------------------------------------------------------- higher education & validation
+
+    [Fact]
+    public async Task Higher_education_level_saves_with_catalog_university_or_custom_institution()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        var licLevelId = await QuerySingleAsync<short>("SELECT id FROM education_level WHERE name = 'Licenciatura'");
+        var cursandoId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Cursando'");
+        var usacId     = await QuerySingleAsync<short>("SELECT id FROM university WHERE name = 'Universidad de San Carlos de Guatemala'");
+
+        // 1. Save with catalog university, Cursando, Semestre 6
+        var res1 = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            universityId      = usacId,
+            programName       = "Ingeniería en Sistemas",
+            educationStatusId = cursandoId,
+            termRegime        = "S",
+            termNumber        = 6
+        });
+        Assert.Equal(HttpStatusCode.OK, res1.StatusCode);
+
+        var review1 = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        var lic1 = review1!.Education.Single(e => e.EducationLevelId == licLevelId);
+        Assert.Equal(usacId, lic1.UniversityId);
+        Assert.Equal("Universidad de San Carlos de Guatemala", lic1.UniversityName);
+        Assert.Null(lic1.Institution);
+        Assert.Equal(cursandoId, lic1.EducationStatusId);
+        Assert.Equal("Cursando", lic1.StatusName);
+        Assert.True(lic1.NeedsTerm);
+        Assert.Equal("S", lic1.TermRegime);
+        Assert.Equal((short)6, lic1.TermNumber);
+
+        // 2. Correct to custom institution ("Otra"), Pensum cerrado
+        var pensumId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Pensum cerrado'");
+        var res2 = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            institution       = "Universidad Extranjera",
+            programName       = "Computer Science",
+            educationStatusId = pensumId
+        });
+        Assert.Equal(HttpStatusCode.OK, res2.StatusCode);
+
+        var review2 = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        var lic2 = review2!.Education.Single(e => e.EducationLevelId == licLevelId);
+        Assert.Null(lic2.UniversityId);
+        Assert.Null(lic2.UniversityName);
+        Assert.Equal("Universidad Extranjera", lic2.Institution);
+        Assert.Equal(pensumId, lic2.EducationStatusId);
+        Assert.Equal("Pensum cerrado", lic2.StatusName);
+        Assert.False(lic2.NeedsTerm);
+        Assert.Null(lic2.TermRegime);
+        Assert.Null(lic2.TermNumber);
+    }
+
+    [Fact]
+    public async Task Education_payload_validation_rejects_incoherent_inputs()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        var divLevelId = await RequiredLevelIdAsync();
+        var licLevelId = await QuerySingleAsync<short>("SELECT id FROM education_level WHERE name = 'Licenciatura'");
+        var usacId     = await QuerySingleAsync<short>("SELECT id FROM university WHERE name = 'Universidad de San Carlos de Guatemala'");
+        var cursandoId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Cursando'");
+        var finalizId  = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Finalizada'");
+
+        // Diversificado cannot have university_id
+        var divWithUni = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId = divLevelId,
+            universityId     = usacId,
+            programName      = "Perito"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, divWithUni.StatusCode);
+
+        // Licenciatura with both university_id and institution is rejected
+        var licBoth = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId = licLevelId,
+            universityId     = usacId,
+            institution      = "Custom Uni",
+            programName      = "Ingeniería"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, licBoth.StatusCode);
+
+        // Licenciatura with neither university_id nor institution is rejected
+        var licNeither = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId = licLevelId,
+            programName      = "Ingeniería"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, licNeither.StatusCode);
+
+        // Semester out of bounds (> 10)
+        var sOutOfBounds = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            universityId      = usacId,
+            programName       = "Ingeniería",
+            educationStatusId = cursandoId,
+            termRegime        = "S",
+            termNumber        = 11
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, sOutOfBounds.StatusCode);
+
+        // A trimester is 4 per year, so 20 is the last valid one — five years of study.
+        var tUpperBound = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            universityId      = usacId,
+            programName       = "Ingeniería",
+            educationStatusId = cursandoId,
+            termRegime        = "T",
+            termNumber        = 20
+        });
+        Assert.Equal(HttpStatusCode.OK, tUpperBound.StatusCode);
+
+        // Trimester out of bounds (> 20)
+        var tOutOfBounds = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            universityId      = usacId,
+            programName       = "Ingeniería",
+            educationStatusId = cursandoId,
+            termRegime        = "T",
+            termNumber        = 21
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, tOutOfBounds.StatusCode);
+
+        // Term regime provided without term number
+        var missingTermNum = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            universityId      = usacId,
+            programName       = "Ingeniería",
+            educationStatusId = cursandoId,
+            termRegime        = "S"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, missingTermNum.StatusCode);
+
+        // Term progress provided on status with needs_term = false (Pensum cerrado / Finalizada)
+        var termOnFinalizada = await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = licLevelId,
+            universityId      = usacId,
+            programName       = "Ingeniería",
+            educationStatusId = finalizId,
+            termRegime        = "S",
+            termNumber        = 10
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, termOnFinalizada.StatusCode);
+    }
+
+    [Fact]
+    public async Task Concurrent_education_saves_are_idempotent_and_never_duplicate()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        var levelId = await RequiredLevelIdAsync();
+        var statusId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Finalizada'");
+
+        var tasks = Enumerable.Range(1, 10).Select(i =>
+            client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+            {
+                educationLevelId  = levelId,
+                institution       = $"Colegio {i}",
+                programName       = "Bachiller",
+                educationStatusId = statusId
+            }));
+
+        var responses = await Task.WhenAll(tasks);
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+
+        var count = await QuerySingleAsync<int>(
+            "SELECT count(*) FROM education WHERE application_id = @applicationId AND education_level_id = @levelId",
+            new { applicationId, levelId });
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public async Task Form_submit_rejects_if_salary_expectation_is_missing()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, ValidJob());
+        var finalizadaId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Finalizada'");
+        await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = await RequiredLevelIdAsync(),
+            institution       = "Colegio Guatemala",
+            programName       = "Perito Contador",
+            educationStatusId = finalizadaId
+        });
+        await client.PostAsync($"/api/form/{applicationId}/consent", content: null);
+
+        // Review screen lists salary expectation blocker
+        var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(review);
+        Assert.False(review.CanSubmit);
+        Assert.Contains(review.Blockers, b => b.Contains("Salary expectation is required"));
+
+        // Submit without salary expectation returns 422 UnprocessableEntity
+        var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);
+        var problem = await submitResponse.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.BusinessRule, problem!.ErrorCode);
+    }
+
+    [Fact]
+    public async Task Form_submit_rejects_with_42201_if_filled_education_level_lacks_status()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, ValidJob());
+        await client.PutAsJsonAsync($"/api/form/{applicationId}/salary-expectation", new { salaryExpectation = 7000m });
+        await client.PostAsync($"/api/form/{applicationId}/consent", content: null);
+
+        // Save education WITHOUT educationStatusId (allowed in draft)
+        await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId = await RequiredLevelIdAsync(),
+            institution      = "Colegio Guatemala",
+            programName      = "Perito Contador"
+        });
+
+        var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(review);
+        Assert.False(review.CanSubmit);
+        Assert.Contains(review.Blockers, b => b.Contains("Education status is required"));
+
+        var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Form_submit_rejects_with_42201_if_status_needing_term_lacks_term_progress()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, ValidJob());
+        await client.PutAsJsonAsync($"/api/form/{applicationId}/salary-expectation", new { salaryExpectation = 7000m });
+        await client.PostAsync($"/api/form/{applicationId}/consent", content: null);
+
+        var cursandoId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Cursando'");
+
+        // Save Diversificado as Cursando WITHOUT term progress (allowed in draft)
+        await client.PutAsJsonAsync($"/api/form/{applicationId}/education", new
+        {
+            educationLevelId  = await RequiredLevelIdAsync(),
+            institution       = "Colegio Guatemala",
+            programName       = "Perito Contador",
+            educationStatusId = cursandoId
+        });
+
+        var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.NotNull(review);
+        Assert.False(review.CanSubmit);
+        Assert.Contains(review.Blockers, b => b.Contains("Term progress is required"));
+
+        var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Direct_sql_education_check_constraints_reject_incoherent_rows()
+    {
+        // The DTO and fn_form_save_education both enforce these, so no request can reach the
+        // table in these states. That is exactly why the CHECK needs its own test: it is the
+        // last line of defence, and nothing else in the suite would notice it going soft.
+        var (_, applicationId, _) = await SeedCandidateAsync();
+        using var conn = _fixture.OpenConnection();
+        var usacId = await QuerySingleAsync<short>("SELECT id FROM university WHERE name = 'Universidad de San Carlos de Guatemala'");
+
+        static void AssertRejected(Npgsql.NpgsqlConnection conn, string sql, object args, string constraint)
+        {
+            var ex = Assert.Throws<Npgsql.PostgresException>(() => conn.Execute(sql, args));
+            Assert.Equal(constraint, ex.ConstraintName);
+        }
+
+        const string insert = """
+            INSERT INTO education (application_id, education_level_id, university_id, institution, program_name, term_regime, term_number)
+            VALUES (@applicationId, @level, @universityId, @institution, 'Prog', @regime, @number)
+            """;
+
+        // A university level with BOTH a catalogue entry and free text.
+        AssertRejected(conn, insert,
+            new { applicationId, level = (short)2, universityId = (short?)usacId, institution = (string?)"Otra", regime = (string?)null, number = (short?)null },
+            "chk_education_institution");
+
+        // A university level with NEITHER — a record that does not say where the person studied.
+        AssertRejected(conn, insert,
+            new { applicationId, level = (short)2, universityId = (short?)null, institution = (string?)null, regime = (string?)null, number = (short?)null },
+            "chk_education_institution");
+
+        // Diversificado with no institution at all.
+        AssertRejected(conn, insert,
+            new { applicationId, level = (short)1, universityId = (short?)null, institution = (string?)null, regime = (string?)null, number = (short?)null },
+            "chk_education_institution");
+
+        // A trimester past the fourth of the fifth year.
+        AssertRejected(conn, insert,
+            new { applicationId, level = (short)2, universityId = (short?)usacId, institution = (string?)null, regime = (string?)"T", number = (short?)21 },
+            "chk_education_term_bounds");
+
+        // Trimester 20 is the last valid one, and must be accepted.
+        conn.Execute(insert,
+            new { applicationId, level = (short)3, universityId = (short?)usacId, institution = (string?)null, regime = (string?)"T", number = (short?)20 });
+
+        var saved = await QuerySingleAsync<short>(
+            "SELECT term_number FROM education WHERE application_id = @applicationId AND education_level_id = 3",
+            new { applicationId });
+        Assert.Equal((short)20, saved);
+    }
+
+    [Fact]
+    public async Task Direct_sql_fn_form_save_education_validates_all_guards()
+    {
+        var (client, applicationId, candidateId) = await SeedCandidateAsync();
+        using var conn = _fixture.OpenConnection();
+        var usacId = await QuerySingleAsync<short>("SELECT id FROM university WHERE name = 'Universidad de San Carlos de Guatemala'");
+        var pensumId = await QuerySingleAsync<short>("SELECT id FROM education_status WHERE name = 'Pensum cerrado'");
+
+        // 1. Unknown education level -> 40001
+        var unknownLevel = conn.QueryFirst<(string? Message, int? Code)>(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, 999::smallint, NULL, 'Inst', 'Prog', NULL, NULL, NULL)",
+            new { applicationId, candidateId });
+        Assert.Equal(40001, unknownLevel.Code);
+
+        // 2. Diversificado with university -> 40001
+        var divUni = conn.QueryFirst<(string? Message, int? Code)>(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, 1::smallint, @usacId, 'Inst', 'Prog', NULL, NULL, NULL)",
+            new { applicationId, candidateId, usacId });
+        Assert.Equal(40001, divUni.Code);
+
+        // 3. Diversificado with status not allowed (Pensum cerrado is not valid for Diversificado) -> 40001
+        var divPensum = conn.QueryFirst<(string? Message, int? Code)>(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, 1::smallint, NULL, 'Inst', 'Prog', @pensumId, NULL, NULL)",
+            new { applicationId, candidateId, pensumId });
+        Assert.Equal(40001, divPensum.Code);
+
+        // 4. University level with both university_id and institution -> 40001
+        var uniBoth = conn.QueryFirst<(string? Message, int? Code)>(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, 2::smallint, @usacId, 'Inst', 'Prog', NULL, NULL, NULL)",
+            new { applicationId, candidateId, usacId });
+        Assert.Equal(40001, uniBoth.Code);
+
+        // 5. Higher level with a university id that does not exist -> 40001
+        var uniUnknown = conn.QueryFirst<(string? Message, int? Code)>(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, 2::smallint, 999::smallint, NULL, 'Prog', NULL, NULL, NULL)",
+            new { applicationId, candidateId });
+        Assert.Equal(40001, uniUnknown.Code);
+
+        // 6. Deactivated university -> 40001. A separate branch from the one above (`AND u.active`),
+        // and the test seeds its own university so it never mutates one the other tests rely on.
+        var ownUniversityId = conn.QuerySingle<short>(
+            "INSERT INTO university (name, active) VALUES (@name, false) RETURNING id",
+            new { name = $"Universidad de Prueba {Guid.NewGuid():N}" });
+
+        var uniInactive = conn.QueryFirst<(string? Message, int? Code)>(
+            "SELECT * FROM fn_form_save_education(@applicationId, @candidateId, 2::smallint, @ownUniversityId, NULL, 'Prog', NULL, NULL, NULL)",
+            new { applicationId, candidateId, ownUniversityId });
+        Assert.Equal(40001, uniInactive.Code);
+    }
+
     private sealed record SaveJobBody(
         string CompanyName, string PositionName, DateOnly StartDate, DateOnly? EndDate,
         decimal MonthlySalary, string LeavingReasonCode, string SupervisorRatingCode,
         string SupervisorName, string SupervisorTitle, string? SupervisorPhone, string? SupervisorEmail);
 
     private sealed record MyApplicationBody(int ApplicationId, string PositionName, bool Writable);
-    private sealed record EducationBody(int? Id, short EducationLevelId, string LevelName,
-                                        bool Required, string? Institution);
+    private sealed record EducationBody(
+        int? Id, short EducationLevelId, string LevelName, bool Required,
+        short? UniversityId, string? UniversityName, string? Institution, string? ProgramName,
+        short? EducationStatusId, string? StatusName, bool? NeedsTerm,
+        string? TermRegime, short? TermNumber);
     private sealed record JobBody(int Id, short SortOrder, string CompanyName);
     private sealed record ReviewBody(EducationBody[] Education, JobBody[] Jobs,
                                      decimal? SalaryExpectation, bool HasPhoto, string? PhotoUrl,
