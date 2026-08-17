@@ -568,6 +568,100 @@ public sealed class CandidateTests : IntegrationTest
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    // ---------------------------------------------------------------- DPI audit & protection (Fase 1)
+
+    [Fact]
+    public async Task Reading_a_candidate_record_writes_candidate_viewed_audit_event_with_actor()
+    {
+        var staffId   = await SeedUserAsync(RoleCode.Recruiter);
+        var staff     = _fixture.CreateClientFor(RoleCode.Recruiter, staffId);
+        var vacancyId = await SeedVacancyAsync(staff);
+        var dpi       = NewDpi();
+        var enrolled  = await EnrolAsync(staff, dpi, "Ana Audit", NewEmail(), vacancyId);
+
+        var response = await staff.GetAsync($"/api/candidate/{enrolled.CandidateId}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var candidate = await response.Content.ReadFromJsonAsync<CandidateBody>();
+        Assert.NotNull(candidate);
+        Assert.Equal(dpi, candidate.NationalId);
+
+        var audited = await QuerySingleAsync<int>(
+            @"SELECT count(*) FROM audit_event
+               WHERE action = @action
+                 AND entity_name = @entity
+                 AND entity_id = @id
+                 AND app_user_id = @staffId",
+            new
+            {
+                action   = AuditAction.CandidateViewed,
+                entity   = AuditEntity.Candidate,
+                id       = enrolled.CandidateId,
+                staffId
+            });
+
+        Assert.Equal(1, audited);
+    }
+
+    [Fact]
+    public async Task Candidate_search_and_list_never_returns_populated_national_id()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var uniqueDpi = NewDpi();
+        var name      = $"Guard_{Guid.NewGuid():N}"[..18];
+        var enrolled  = await EnrolAsync(staff, uniqueDpi, name, NewEmail(), vacancyId);
+
+        // Test search by term
+        var searchResults = await staff.GetFromJsonAsync<CandidateBody[]>($"/api/candidate?q={Uri.EscapeDataString(name)}");
+        Assert.NotNull(searchResults);
+        var foundInSearch = searchResults.FirstOrDefault(c => c.Id == enrolled.CandidateId);
+        Assert.NotNull(foundInSearch);
+        Assert.True(string.IsNullOrEmpty(foundInSearch.NationalId));
+        Assert.DoesNotContain(uniqueDpi, foundInSearch.NationalId ?? "");
+
+        // Test general list without search term
+        var listResults = await staff.GetFromJsonAsync<CandidateBody[]>("/api/candidate?page=1&pageSize=50");
+        Assert.NotNull(listResults);
+        Assert.NotEmpty(listResults);
+        Assert.All(listResults, c => Assert.True(string.IsNullOrEmpty(c.NationalId)));
+    }
+
+    [Fact]
+    public async Task Candidate_endpoints_enforce_role_based_access_control_and_zero_trust()
+    {
+        var anonymous = _fixture.CreateAnonymousClient();
+        var candidate = _fixture.CreateClientFor(RoleCode.Candidate);
+
+        // Anonymous callers
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/candidate")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/candidate/1")).StatusCode);
+
+        // Candidate role callers cannot list or read staff candidate endpoints
+        Assert.Equal(HttpStatusCode.Forbidden, (await candidate.GetAsync("/api/candidate")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await candidate.GetAsync("/api/candidate/1")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Candidate_cannot_access_another_candidates_pii_or_photo()
+    {
+        var staff     = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var cand1     = await EnrolAsync(staff, NewDpi(), "Cand One", NewEmail(), vacancyId);
+        var cand2     = await EnrolAsync(staff, NewDpi(), "Cand Two", NewEmail(), vacancyId);
+
+        var cand1UserId = await QuerySingleAsync<int>(
+            "SELECT app_user_id FROM candidate WHERE id = @id", new { id = cand1.CandidateId });
+        var cand1Client = _fixture.CreateClientFor(RoleCode.Candidate, cand1UserId);
+
+        // Candidate 1 trying to read Candidate 2's details or photo
+        var readOther = await cand1Client.GetAsync($"/api/candidate/{cand2.CandidateId}");
+        Assert.Equal(HttpStatusCode.Forbidden, readOther.StatusCode);
+
+        var photoOther = await cand1Client.GetAsync($"/api/candidate/{cand2.CandidateId}/photo");
+        Assert.Equal(HttpStatusCode.Unauthorized, photoOther.StatusCode);
+    }
+
     // ---------------------------------------------------------------- credentials
 
     [Fact]
