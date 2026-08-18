@@ -28,10 +28,18 @@ public static class ErrorCode
     public const int NotFound = 40401;
 
     // 409 — conflict with current state
-    public const int Duplicate       = 40901; // unique violation: DPI, email, candidate+vacancy
+    // Unique violation where naming the field would tell the user nothing they did not just type:
+    // client name/NIT, university name, competency number, candidate already enrolled here.
+    public const int Duplicate       = 40901;
     public const int ApplicationFrozen = 40902; // submitted_at is set: no more writes
     public const int NotSubmittedYet   = 40903; // nothing to evaluate: the candidate has not sent the form
     public const int DecisionClosed    = 40904; // the decision is final; the evaluation is read-only
+
+    // Split out of Duplicate: registering a candidate takes a DPI and an e-mail, and while both
+    // collisions answered 40901 the screen could only say "the DPI or the e-mail already exists",
+    // leaving the recruiter to guess which of the two fields to correct.
+    public const int DuplicateNationalId = 40905; // that DPI already belongs to a registered person
+    public const int DuplicateEmail      = 40906; // that e-mail already belongs to another account
 
     // 422 — well-formed but violates a business rule
     public const int BusinessRule = 42201; // 4th culture question, score out of 1..5, etc.

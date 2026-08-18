@@ -87,7 +87,7 @@ public sealed class UserTests : IntegrationTest
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
 
         var problem = await second.Content.ReadFromJsonAsync<ProblemBody>();
-        Assert.Equal(ErrorCode.Duplicate, problem!.ErrorCode);
+        Assert.Equal(ErrorCode.DuplicateEmail, problem!.ErrorCode);
     }
 
     [Fact]

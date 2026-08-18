@@ -11,14 +11,17 @@
 -- Error codes returned (registry: Helpers/ErrorCode.cs):
 --   40001  invalid payload
 --   40401  not found
---   40901  duplicate (national id or e-mail already belongs to someone else,
---          or this candidate is already enrolled in this vacancy)
+--   40901  duplicate with no field to point at (this candidate is already enrolled here)
+--   40905  that national id already belongs to a registered person
+--   40906  that e-mail already belongs to another account
 --   42202  the vacancy is closed
 --   42203  that person's account is deactivated
 --   42901  too many credential resends in rate-limit window
 --
 -- 42202 y 42203 salían los dos como 42201, y el cliente no tenía cómo distinguirlos: la pantalla
 -- de la vacante terminó diciéndole a la reclutadora que reabriera una vacante que estaba abierta.
+-- Por lo mismo se partió 40901: el registro toma DPI y correo, y con un solo código la pantalla
+-- sólo podía decir "el DPI o el correo ya existe", dejando a la reclutadora adivinar cuál corregir.
 
 CREATE OR REPLACE FUNCTION fn_crud_candidate(
     p_option    char(1),
@@ -217,7 +220,7 @@ BEGIN
         END IF;
     ELSE
         IF EXISTS (SELECT 1 FROM app_user u WHERE lower(u.email) = lower(btrim(p_email))) THEN
-            RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40901,
+            RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40906,
                 NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
             RETURN;
         END IF;
@@ -290,7 +293,7 @@ BEGIN
 
     IF EXISTS (SELECT 1 FROM app_user u
                 WHERE lower(u.email) = lower(btrim(p_email)) AND u.id <> v_user_id) THEN
-        RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40901, NULL::boolean;
+        RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40906, NULL::boolean;
         RETURN;
     END IF;
 
@@ -522,7 +525,7 @@ $$;
 
 -- ---------------------------------------------------------------- independent candidate creation
 -- Creates a person in the global pool without attaching them to any vacancy immediately.
--- If the candidate already exists (by DPI), returns code 40901 with their candidate_id.
+-- If the candidate already exists (by DPI), returns code 40905 with their candidate_id.
 CREATE OR REPLACE FUNCTION fn_candidate_create(
     p_national_id   varchar,
     p_full_name     varchar,
@@ -594,14 +597,17 @@ BEGIN
     SELECT * INTO v_candidate FROM candidate c
      WHERE c.national_id = btrim(p_national_id) FOR UPDATE;
 
+    -- Las dos colisiones se distinguen porque la pantalla las corrige distinto: un DPI repetido
+    -- significa que la persona ya está en el banco (se la busca, no se la vuelve a crear), y un
+    -- correo repetido significa que ese buzón es de otra cuenta (hay que escribir otro).
     IF FOUND THEN
-        RETURN QUERY SELECT 'This candidate is already registered in the database.'::varchar, 40901,
+        RETURN QUERY SELECT 'This candidate is already registered in the database.'::varchar, 40905,
             v_candidate.id, v_candidate.app_user_id, false;
         RETURN;
     END IF;
 
     IF EXISTS (SELECT 1 FROM app_user u WHERE lower(u.email) = lower(btrim(p_email))) THEN
-        RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40901,
+        RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40906,
             NULL::integer, NULL::integer, false;
         RETURN;
     END IF;

@@ -7,7 +7,7 @@
 --   40001  invalid payload (required argument missing / unknown role)
 --   40401  not found (absent or already inactive)
 --   40302  role change refused (candidate account cannot become staff)
---   40901  duplicate e-mail
+--   40906  that e-mail already belongs to another account
 --
 -- Reads never return password_hash: credentials are only read by fn_auth_get_login.
 
@@ -58,7 +58,7 @@ BEGIN
         END IF;
 
         IF EXISTS (SELECT 1 FROM app_user u WHERE lower(u.email) = lower(p_email)) THEN
-            RETURN QUERY SELECT 'E-mail already registered.'::varchar, 40901, NULL::integer,
+            RETURN QUERY SELECT 'E-mail already registered.'::varchar, 40906, NULL::integer,
                                 NULL::varchar, NULL::varchar, NULL::varchar,
                                 NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::timestamptz;
             RETURN;
@@ -103,7 +103,7 @@ BEGIN
         IF p_email IS NOT NULL AND EXISTS (
             SELECT 1 FROM app_user u WHERE lower(u.email) = lower(p_email) AND u.id <> p_id)
         THEN
-            RETURN QUERY SELECT 'E-mail already registered.'::varchar, 40901, NULL::integer,
+            RETURN QUERY SELECT 'E-mail already registered.'::varchar, 40906, NULL::integer,
                                 NULL::varchar, NULL::varchar, NULL::varchar,
                                 NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::timestamptz;
             RETURN;

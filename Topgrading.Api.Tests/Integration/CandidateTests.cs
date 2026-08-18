@@ -125,6 +125,11 @@ public sealed class CandidateTests : IntegrationTest
         });
 
         Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
+
+        // El código dice cuál de los dos campos chocó: sin esto la pantalla no puede decir si hay
+        // que buscar a la persona (DPI repetido) o escribir otro correo.
+        var problem = await other.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.DuplicateEmail, problem!.ErrorCode);
     }
 
     [Fact]
@@ -198,8 +203,11 @@ public sealed class CandidateTests : IntegrationTest
         Assert.Equal(1, audited);
     }
 
+    // Los dos duplicados tienen código propio porque la pantalla los corrige distinto: un DPI
+    // repetido manda a buscar a la persona en el banco, un correo repetido manda a escribir otro.
+    // Mientras compartían 40901 el mensaje sólo podía nombrar los dos y dejar adivinando.
     [Fact]
-    public async Task Creating_a_candidate_with_duplicate_dpi_returns_40901()
+    public async Task Creating_a_candidate_with_duplicate_dpi_returns_40905()
     {
         var staff = await StaffClientAsync();
         var dpi   = NewDpi();
@@ -217,11 +225,11 @@ public sealed class CandidateTests : IntegrationTest
 
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         var problem = await second.Content.ReadFromJsonAsync<ProblemBody>();
-        Assert.Equal(ErrorCode.Duplicate, problem!.ErrorCode);
+        Assert.Equal(ErrorCode.DuplicateNationalId, problem!.ErrorCode);
     }
 
     [Fact]
-    public async Task Creating_a_candidate_with_duplicate_email_returns_40901()
+    public async Task Creating_a_candidate_with_duplicate_email_returns_40906()
     {
         var staff = await StaffClientAsync();
         var email = NewEmail();
@@ -239,7 +247,7 @@ public sealed class CandidateTests : IntegrationTest
 
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         var problem = await second.Content.ReadFromJsonAsync<ProblemBody>();
-        Assert.Equal(ErrorCode.Duplicate, problem!.ErrorCode);
+        Assert.Equal(ErrorCode.DuplicateEmail, problem!.ErrorCode);
     }
 
     [Fact]
@@ -289,6 +297,12 @@ public sealed class CandidateTests : IntegrationTest
             new { fullName = "Segunda", email = taken });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+
+        // El mismo hecho —ese correo ya es de otra cuenta— responde el mismo código en los tres
+        // caminos que lo detectan. Mientras este assert miraba sólo el 409, esta ruta se quedó
+        // devolviendo 40901 cuando las otras dos ya daban 40906, y nada lo señaló.
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.DuplicateEmail, problem!.ErrorCode);
     }
 
     [Fact]
