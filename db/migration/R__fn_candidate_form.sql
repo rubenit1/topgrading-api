@@ -561,6 +561,11 @@ $$;
 -- ---------------------------------------------------------------- what blocks the submission
 -- The review screen reads this and fn_form_submit enforces the same rules below. Keeping the
 -- list in one place stops the screen from telling the candidate they can send when they cannot.
+--
+-- These strings are in Spanish, unlike every other message in this codebase, because they are not
+-- error codes for a client to branch on: ReviewStep renders them verbatim as the list of what the
+-- candidate still has to do. They shipped in English and a candidate in Guatemala was reading
+-- "Education status is required for Diversificado." Anything added here is candidate-facing copy.
 DROP FUNCTION IF EXISTS fn_form_blockers(integer, integer);
 
 CREATE OR REPLACE FUNCTION fn_form_blockers(
@@ -571,14 +576,14 @@ RETURNS TABLE (blocker varchar)
 LANGUAGE sql
 AS $$
     -- 1. At least one job
-    SELECT 'At least one job is required.'::varchar
+    SELECT 'Agregue al menos un empleo.'::varchar
      WHERE EXISTS (SELECT 1 FROM application a
                     WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active)
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.application_id = p_application_id)
 
     UNION ALL
     -- 2. Required education levels (e.g. Diversificado)
-    SELECT (el.name || ' is required.')::varchar
+    SELECT ('Complete su formación de nivel ' || el.name || '.')::varchar
       FROM education_level el
      WHERE el.active AND el.required
        AND EXISTS (SELECT 1 FROM application a
@@ -589,7 +594,7 @@ AS $$
 
     UNION ALL
     -- 3. Education status on all filled education levels
-    SELECT ('Education status is required for ' || el.name || '.')::varchar
+    SELECT ('Indique el estado de sus estudios de ' || el.name || '.')::varchar
       FROM education e
       JOIN education_level el ON el.id = e.education_level_id
      WHERE e.application_id = p_application_id
@@ -599,7 +604,7 @@ AS $$
 
     UNION ALL
     -- 4. Term progress on statuses that need term progress
-    SELECT ('Term progress is required for ' || el.name || '.')::varchar
+    SELECT ('Indique en qué semestre o trimestre va en ' || el.name || '.')::varchar
       FROM education e
       JOIN education_level el ON el.id = e.education_level_id
       JOIN education_status es ON es.id = e.education_status_id
@@ -611,21 +616,21 @@ AS $$
 
     UNION ALL
     -- 5. Salary expectation
-    SELECT 'Salary expectation is required.'::varchar
+    SELECT 'Indique su expectativa salarial.'::varchar
       FROM application a
      WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
        AND (a.salary_expectation IS NULL OR a.salary_expectation <= 0)
 
     UNION ALL
     -- 6. Consent declaration
-    SELECT 'The consent declaration has not been accepted.'::varchar
+    SELECT 'Acepte la declaración de consentimiento.'::varchar
       FROM application a
      WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
        AND a.consent_accepted_at IS NULL
 
     UNION ALL
     -- 7. Terms and conditions
-    SELECT 'The terms and conditions have not been accepted.'::varchar
+    SELECT 'Acepte los términos y condiciones.'::varchar
       FROM application a
      WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active
        AND (a.terms_version_id IS NULL OR a.terms_accepted_at IS NULL);

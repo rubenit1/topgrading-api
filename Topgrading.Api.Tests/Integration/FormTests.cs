@@ -989,7 +989,7 @@ public sealed class FormTests : IntegrationTest
         Assert.False(reviewBefore.ConsentGiven);
         Assert.False(reviewBefore.TermsAccepted);
         Assert.False(reviewBefore.CanSubmit);
-        Assert.Contains(reviewBefore.Blockers, b => b.Contains("consent") || b.Contains("terms"));
+        Assert.Contains(reviewBefore.Blockers, b => b.Contains("consentimiento") || b.Contains("términos"));
 
         var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);
@@ -1236,7 +1236,7 @@ public sealed class FormTests : IntegrationTest
         var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
         Assert.NotNull(review);
         Assert.False(review.CanSubmit);
-        Assert.Contains(review.Blockers, b => b.Contains("Salary expectation is required"));
+        Assert.Contains(review.Blockers, b => b.Contains("expectativa salarial"));
 
         // Submit without salary expectation returns 422 UnprocessableEntity
         var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
@@ -1264,7 +1264,7 @@ public sealed class FormTests : IntegrationTest
         var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
         Assert.NotNull(review);
         Assert.False(review.CanSubmit);
-        Assert.Contains(review.Blockers, b => b.Contains("Education status is required"));
+        Assert.Contains(review.Blockers, b => b.Contains("Indique el estado de sus estudios"));
 
         var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);
@@ -1292,7 +1292,7 @@ public sealed class FormTests : IntegrationTest
         var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
         Assert.NotNull(review);
         Assert.False(review.CanSubmit);
-        Assert.Contains(review.Blockers, b => b.Contains("Term progress is required"));
+        Assert.Contains(review.Blockers, b => b.Contains("semestre o trimestre"));
 
         var submitResponse = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, submitResponse.StatusCode);

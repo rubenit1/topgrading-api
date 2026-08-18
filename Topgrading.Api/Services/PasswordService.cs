@@ -50,23 +50,28 @@ public sealed class PasswordService
     /// people towards predictable substitutions. What is worth blocking is reuse of the current
     /// password and the handful of strings attackers try first.
     /// </summary>
+    /// <remarks>
+    /// <c>reason</c> is in Spanish, unlike the rest of the messages here: the password screens
+    /// render it verbatim as the correction the user has to make, so it is user-facing copy, not
+    /// a developer string. It never names a field, a column or an internal rule.
+    /// </remarks>
     public bool IsAcceptable(string candidate, string? currentHash, out string reason)
     {
         if (candidate.Length < MinimumPasswordLength)
         {
-            reason = $"The password must be at least {MinimumPasswordLength} characters long.";
+            reason = $"La contraseña debe tener al menos {MinimumPasswordLength} caracteres.";
             return false;
         }
 
         if (BannedPasswords.Contains(candidate))
         {
-            reason = "That password is too common.";
+            reason = "Esa contraseña es demasiado común. Elija otra.";
             return false;
         }
 
         if (currentHash is not null && Verify(candidate, currentHash))
         {
-            reason = "The new password must be different from the current one.";
+            reason = "La contraseña nueva debe ser distinta de la actual.";
             return false;
         }
 
