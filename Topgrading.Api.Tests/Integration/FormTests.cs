@@ -337,7 +337,9 @@ public sealed class FormTests : IntegrationTest
                WHERE f.application_id = @applicationId", new { applicationId });
 
         Assert.Equal(FlagCode.EmploymentGap, flag.Code);
-        Assert.Contains("17 months", flag.Detail);
+        // El detalle es el texto que la reclutadora lee en el Snapshot, no una etiqueta interna:
+        // va en español. Antes decía "17 months" y así llegaba a la pantalla.
+        Assert.Contains("17 meses", flag.Detail);
     }
 
     [Fact]

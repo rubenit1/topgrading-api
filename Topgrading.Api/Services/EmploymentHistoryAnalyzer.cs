@@ -110,17 +110,27 @@ public static class EmploymentFlagCalculator
         var flags   = new List<(string, string)>();
 
         foreach (var gap in EmploymentHistoryAnalyzer.FindGaps(periods, today))
-            flags.Add((FlagCode.EmploymentGap,
-                       $"{gap.From:yyyy-MM} → {gap.To:yyyy-MM} ({gap.Months} months)"));
+            flags.Add((FlagCode.EmploymentGap, GapDetail(gap)));
 
         foreach (var overlap in EmploymentHistoryAnalyzer.FindOverlaps(periods, today))
-            flags.Add((FlagCode.DateOverlap, $"Jobs {overlap.FirstJob} and {overlap.SecondJob}"));
+            flags.Add((FlagCode.DateOverlap, $"Empleos {overlap.FirstJob} y {overlap.SecondJob}"));
 
         var current = EmploymentHistoryAnalyzer.FindMultipleCurrent(periods);
         if (current.Count > 0)
-            flags.Add((FlagCode.MultipleCurrentJobs, $"Jobs {string.Join(", ", current)}"));
+            flags.Add((FlagCode.MultipleCurrentJobs, $"Empleos {string.Join(", ", current)}"));
 
         return flags;
+    }
+
+    /// <summary>
+    /// El texto que la reclutadora lee en el Snapshot, no una etiqueta de desarrollo: se guarda en
+    /// <c>application_flag.detail</c> y la pantalla lo pinta literal. Va en español y sin flechas
+    /// ni símbolos, que en la hoja impresa se leen como ruido.
+    /// </summary>
+    private static string GapDetail(EmploymentGap gap)
+    {
+        var meses = gap.Months == 1 ? "1 mes" : $"{gap.Months} meses";
+        return $"de {gap.From:yyyy-MM} a {gap.To:yyyy-MM} ({meses})";
     }
 }
 
