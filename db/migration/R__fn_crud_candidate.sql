@@ -56,10 +56,13 @@ BEGIN
         v_term   := NULLIF(btrim(COALESCE(p_search, '')), '');
 
         RETURN QUERY
-            -- The national id is deliberately absent from the listing: a paged dump of the
-            -- whole roster would hand over everyone's identity document at once. It is
-            -- returned only by the single-record read, which is audited.
-            SELECT NULL::varchar, NULL::integer, c.id, c.app_user_id, NULL::varchar,
+            -- The listing returns the LAST FOUR DIGITS, never the whole document: a paged dump
+            -- of the roster would hand over everyone's identity document at once, but returning
+            -- nothing at all left two candidates with similar names impossible to tell apart
+            -- without opening each one. Four digits disambiguate a row and identify nobody on
+            -- their own. The complete number stays with the single-record read, which is audited.
+            SELECT NULL::varchar, NULL::integer, c.id, c.app_user_id,
+                   right(c.national_id, 4)::varchar,
                    u.full_name, u.email,
                    (SELECT count(*) FROM application a WHERE a.candidate_id = c.id AND a.active),
                    (SELECT count(*) FROM application a

@@ -320,19 +320,30 @@ public sealed class CandidateTests : IntegrationTest
     }
 
     [Fact]
-    public async Task The_listing_never_carries_the_national_id()
+    public async Task The_listing_carries_only_the_last_four_digits_of_the_national_id()
     {
-        // A paged dump of the roster would hand over everyone's identity document at once.
+        // Una lista paginada con documentos completos entregaria el DPI de todo el banco de una
+        // sola llamada. Devolver nada dejaba imposible distinguir dos nombres parecidos sin abrir
+        // cada ficha, asi que van cuatro digitos: alcanzan para desempatar y no identifican a nadie.
         var staff    = await StaffClientAsync();
         var vacancy  = await SeedVacancyAsync(staff);
-        var enrolled = await EnrolAsync(staff, NewDpi(), "Ana", NewEmail(), vacancy);
+        var dpi      = NewDpi();
+        var enrolled = await EnrolAsync(staff, dpi, "Ana", NewEmail(), vacancy);
 
-        var listed = await staff.GetFromJsonAsync<CandidateBody[]>("/api/candidate");
-        Assert.All(listed!, c => Assert.True(string.IsNullOrEmpty(c.NationalId)));
+        var listed = await staff.GetFromJsonAsync<CandidateListBody[]>("/api/candidate");
 
-        // The single-record read does return it, and that read is audited.
+        // La fila de esta persona trae exactamente los ultimos cuatro, y el numero completo no
+        // aparece en ninguna fila del listado.
+        var row = Assert.Single(listed!, c => c.Id == enrolled.CandidateId);
+        Assert.Equal(dpi[^4..], row.NationalIdLast4);
+        Assert.All(listed!, c => Assert.Equal(4, c.NationalIdLast4?.Length ?? 0));
+
+        var payload = await staff.GetStringAsync("/api/candidate");
+        Assert.DoesNotContain(dpi, payload);
+
+        // La lectura individual si lo devuelve entero, y esa lectura queda auditada.
         var detail = await staff.GetFromJsonAsync<CandidateBody>($"/api/candidate/{enrolled.CandidateId}");
-        Assert.False(string.IsNullOrEmpty(detail!.NationalId));
+        Assert.Equal(dpi, detail!.NationalId);
         Assert.Equal(enrolled.CandidateId, detail.Id);
     }
 
@@ -1027,6 +1038,7 @@ public sealed class CandidateTests : IntegrationTest
     private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent, string Message);
     private sealed record CreateCandidateBody(int CandidateId, bool CredentialsSent, string Message);
     private sealed record CandidateBody(int Id, string? NationalId, string FullName, string Email);
+    private sealed record CandidateListBody(int Id, string? NationalIdLast4, string FullName, string Email);
     private sealed record ApplicationBody(int Id, string StatusCode, DateTime? SubmittedAt, long TotalCount, bool VacancyOpen);
     private sealed record CreatedBody(int Id, string Message);
 }

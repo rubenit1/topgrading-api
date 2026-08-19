@@ -35,11 +35,27 @@ public sealed class CandidateRepo
 
     // ---------------------------------------------------------------- candidates
 
-    public async Task<IReadOnlyList<CandidateDto>> SearchAsync(string? search, int page, int pageSize)
+    /// <summary>
+    /// La función devuelve en <c>national_id</c> sólo los últimos cuatro dígitos para la opción R.
+    /// Se proyecta a un DTO cuyo nombre lo dice, para que nadie lo pinte como el documento entero.
+    /// </summary>
+    public async Task<IReadOnlyList<CandidateListItemDto>> SearchAsync(string? search, int page, int pageSize)
     {
         using var conn = Open();
-        return (await conn.QueryAsync<CandidateDto>(
-            CandidateFn, new { option = "R", id = (int?)null, search, page, pageSize })).ToList();
+        var rows = await conn.QueryAsync<CandidateDto>(
+            CandidateFn, new { option = "R", id = (int?)null, search, page, pageSize });
+
+        return rows.Select(row => new CandidateListItemDto
+        {
+            Id               = row.Id,
+            NationalIdLast4  = row.NationalId,
+            FullName         = row.FullName,
+            Email            = row.Email,
+            ApplicationCount = row.ApplicationCount,
+            OpenCount        = row.OpenCount,
+            LastActivityAt   = row.LastActivityAt,
+            Active           = row.Active,
+        }).ToList();
     }
 
     public async Task<CandidateDto?> GetAsync(int id)

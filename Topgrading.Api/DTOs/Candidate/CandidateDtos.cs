@@ -3,6 +3,25 @@ using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.DTOs.Candidate;
 
+/// <summary>
+/// One row of the candidate listing. Carries only the LAST FOUR DIGITS of the document, never the
+/// whole one: a paged listing that returned complete DPIs would hand over the identity document of
+/// the entire roster in a single call. Four digits are enough to tell two similar names apart and
+/// identify nobody on their own. The complete number lives in <see cref="CandidateDto"/>, which
+/// only the audited single-record read returns.
+/// </summary>
+public sealed record CandidateListItemDto
+{
+    public int       Id                { get; init; }
+    public string    NationalIdLast4   { get; init; } = string.Empty;
+    public string    FullName          { get; init; } = string.Empty;
+    public string    Email             { get; init; } = string.Empty;
+    public long      ApplicationCount  { get; init; }
+    public long      OpenCount         { get; init; }
+    public DateTime? LastActivityAt    { get; init; }
+    public bool      Active            { get; init; }
+}
+
 /// <summary>The person. Persists across processes; the DPI identifies them.</summary>
 public sealed record CandidateDto
 {

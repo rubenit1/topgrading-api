@@ -46,7 +46,7 @@ public sealed class CandidateController : ApiControllerBase
 
     /// <summary>Search by DPI, e-mail or name — the three things a recruiter has at hand.</summary>
     [HttpGet, Authorize(Policy = Perm.CandidateRead)]
-    public async Task<ActionResult<IEnumerable<CandidateDto>>> Search(
+    public async Task<ActionResult<IEnumerable<CandidateListItemDto>>> Search(
         [FromQuery] string? q,
         [FromQuery, Range(1, int.MaxValue)] int page = 1,
         [FromQuery, Range(1, 100)] int pageSize = 20)
