@@ -10,7 +10,7 @@ public sealed class VacancyRepo
     private const string VacancyFn =
         "SELECT * FROM fn_crud_vacancy(@option::char(1), @id, @clientId, @positionName, "
       + "@positionTemplateId, @recruiterId, @open, @page, @pageSize, @actorId, "
-      + "@salaryMin, @salaryMax, @closeReasonId, @finalSalary)";
+      + "@salaryMin, @salaryMax, @closeReasonId, @finalSalary, @competencyIds::smallint[])";
 
     private readonly string _cs;
 
@@ -25,9 +25,10 @@ public sealed class VacancyRepo
         short? positionTemplateId = null, int? recruiterId = null, bool? open = null,
         int page = 1, int pageSize = 20, int? actorId = null,
         decimal? salaryMin = null, decimal? salaryMax = null,
-        short? closeReasonId = null, decimal? finalSalary = null)
+        short? closeReasonId = null, decimal? finalSalary = null, short[]? competencyIds = null)
         => new { option, id, clientId, positionName, positionTemplateId, recruiterId,
-                 open, page, pageSize, actorId, salaryMin, salaryMax, closeReasonId, finalSalary };
+                 open, page, pageSize, actorId, salaryMin, salaryMax, closeReasonId, finalSalary,
+                 competencyIds };
 
     public async Task<(ProcMsg Result, int? Id)> CreateVacancyAsync(VacancyCreateDto dto, int actorId)
     {
@@ -35,7 +36,8 @@ public sealed class VacancyRepo
         var row = await conn.QueryFirstOrDefaultAsync<MutationRow>(VacancyFn, VacancyArgs(
             "C", clientId: dto.ClientId, positionName: dto.PositionName,
             positionTemplateId: dto.PositionTemplateId, recruiterId: dto.RecruiterId,
-            actorId: actorId, salaryMin: dto.SalaryMin, salaryMax: dto.SalaryMax));
+            actorId: actorId, salaryMin: dto.SalaryMin, salaryMax: dto.SalaryMax,
+            competencyIds: dto.CompetencyIds));
 
         return (new ProcMsg(row?.Message, row?.Code), row?.Id);
     }

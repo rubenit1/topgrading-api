@@ -183,6 +183,74 @@ public sealed class VacancyTests : IntegrationTest
                            new { templateId });
     }
 
+    [Fact]
+    public async Task A_vacancy_is_created_from_a_hand_picked_competency_list_without_a_template()
+    {
+        // V022: la reclutadora elige las competencias al crear; la plantilla ya no hace falta.
+        var staff    = await ClientForAsync(RoleCode.Recruiter);
+        var clientId = await CreateClientAsync(staff);
+        var chosen   = await QueryAsync<short>(
+            "SELECT id FROM competency WHERE active ORDER BY number LIMIT 4");
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Asistente",
+            // Repetido a propósito: no debe chocar con la PK ni contar dos veces.
+            competencyIds = chosen.Append(chosen[0]).ToArray(),
+            recruiterId = await AnyRecruiterIdAsync(), salaryMin = 5000m, salaryMax = 8000m
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<CreatedBody>();
+
+        var competencies = await staff.GetFromJsonAsync<VacancyCompetencyBody[]>(
+            $"/api/vacancy/{created!.Id}/competencies");
+        Assert.Equal(chosen.OrderBy(id => id), competencies!.Select(c => c.CompetencyId).OrderBy(id => id));
+
+        // Sin plantilla la vacante tiene que seguir apareciendo: el listado la unía con JOIN.
+        var vacancy = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{created.Id}");
+        Assert.Null(vacancy!.PositionTemplateId);
+        var list = await staff.GetFromJsonAsync<VacancyBody[]>($"/api/vacancy?clientId={clientId}");
+        Assert.Contains(list!, v => v.Id == created.Id);
+    }
+
+    [Fact]
+    public async Task A_vacancy_without_competencies_or_template_is_rejected()
+    {
+        var staff    = await ClientForAsync(RoleCode.Recruiter);
+        var clientId = await CreateClientAsync(staff);
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto", competencyIds = Array.Empty<short>(),
+            recruiterId = await AnyRecruiterIdAsync(), salaryMin = 5000m, salaryMax = 8000m
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_inactive_competency_cannot_start_a_vacancy()
+    {
+        var staff      = await ClientForAsync(RoleCode.Recruiter);
+        var clientId   = await CreateClientAsync(staff);
+        var inactiveId = await QuerySingleAsync<short>(
+            @"INSERT INTO competency (number, name, definition, category_id, active)
+              SELECT (SELECT max(number) + 1 FROM competency), 'Retirada', 'Definición.', cc.id, false
+              FROM competency_category cc WHERE cc.name = 'Intelectual'
+              RETURNING id");
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto", competencyIds = new[] { inactiveId },
+            recruiterId = await AnyRecruiterIdAsync(), salaryMin = 5000m, salaryMax = 8000m
+        });
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, await QuerySingleAsync<int>(
+            "SELECT count(*)::int FROM vacancy WHERE client_id = @clientId", new { clientId }));
+    }
+
     [Theory]
     [InlineData("client")]
     [InlineData("template")]
@@ -981,7 +1049,7 @@ public sealed class VacancyTests : IntegrationTest
 
     private sealed record CreatedBody(int Id, string Message);
     private sealed record VacancyBody(
-        int Id, string PositionName, short PositionTemplateId, bool Open,
+        int Id, string PositionName, short? PositionTemplateId, bool Open,
         decimal SalaryMin, decimal SalaryMax,
         short? CloseReasonId, string? CloseReasonName, decimal? FinalSalary);
     private sealed record VacancyCompetencyBody(short CompetencyId, short Number, string Name, bool Scored);

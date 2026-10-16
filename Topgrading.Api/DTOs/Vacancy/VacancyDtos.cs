@@ -14,8 +14,9 @@ public sealed record VacancyDto
     public int      ClientId            { get; init; }
     public string   ClientName          { get; init; } = string.Empty;
     public string   PositionName        { get; init; } = string.Empty;
-    public short    PositionTemplateId  { get; init; }
-    public string   TemplateName        { get; init; } = string.Empty;
+    /// <summary>Null for a vacancy created from a hand-picked competency list (V022).</summary>
+    public short?   PositionTemplateId  { get; init; }
+    public string?  TemplateName        { get; init; }
     public int      RecruiterId         { get; init; }
     public string   RecruiterName       { get; init; } = string.Empty;
     public long     CompetencyCount     { get; init; }
@@ -40,9 +41,20 @@ public sealed record VacancyCreateDto : IValidatableObject
     [Required, MaxLength(200)]
     public string PositionName { get; init; } = string.Empty;
 
-    /// <summary>Its competencies are copied into the vacancy at creation and then diverge.</summary>
-    [Required, Range(1, short.MaxValue)]
-    public short PositionTemplateId { get; init; }
+    /// <summary>
+    /// What the vacancy evaluates, chosen by the recruiter. Same limits as
+    /// <see cref="SetVacancyCompetenciesDto"/>: it is the same list, edited later in the detail.
+    /// </summary>
+    [MaxLength(60)]
+    public short[]? CompetencyIds { get; init; }
+
+    /// <summary>
+    /// Optional since V022 and no longer offered by the web. Kept so templates can come back as
+    /// a starting point: when <see cref="CompetencyIds"/> is absent, the template's competencies
+    /// are copied at creation and then diverge.
+    /// </summary>
+    [Range(1, short.MaxValue)]
+    public short? PositionTemplateId { get; init; }
 
     [Required, Range(1, int.MaxValue)]
     public int RecruiterId { get; init; }
@@ -63,6 +75,11 @@ public sealed record VacancyCreateDto : IValidatableObject
             yield return new ValidationResult(
                 "The maximum salary cannot be less than the minimum.",
                 [nameof(SalaryMin), nameof(SalaryMax)]);
+
+        if ((CompetencyIds is null || CompetencyIds.Length == 0) && PositionTemplateId is null)
+            yield return new ValidationResult(
+                "Choose at least one competency.",
+                [nameof(CompetencyIds)]);
     }
 }
 

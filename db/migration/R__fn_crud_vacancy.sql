@@ -11,7 +11,9 @@
 --          answered)
 --   42202  the vacancy is closed; what it evaluates no longer changes
 --
--- Creating a vacancy copies the template's competencies. From then on the two are independent:
+-- Creating a vacancy takes its competencies from p_competency_ids, chosen by the recruiter. The
+-- template is optional since V022: when the list is absent and a template is given, its
+-- competencies are copied as before. Either way, from then on the vacancy is independent:
 -- editing a template must never rewrite an evaluation already under way.
 --
 -- Salary range (p_salary_min/p_salary_max) is required at creation and immutable afterwards —
@@ -32,6 +34,10 @@ DROP FUNCTION IF EXISTS fn_crud_vacancy(
     char, integer, integer, varchar, smallint, integer, boolean, boolean, integer, integer, integer);
 DROP FUNCTION IF EXISTS fn_crud_vacancy(
     char, integer, integer, varchar, smallint, integer, boolean, integer, integer, integer);
+-- La firma anterior a p_competency_ids (V022): agregar un parámetro también la cambia.
+DROP FUNCTION IF EXISTS fn_crud_vacancy(
+    char, integer, integer, varchar, smallint, integer, boolean, integer, integer, integer,
+    numeric, numeric, smallint, numeric);
 
 CREATE OR REPLACE FUNCTION fn_crud_vacancy(
     p_option               char(1),
@@ -47,7 +53,8 @@ CREATE OR REPLACE FUNCTION fn_crud_vacancy(
     p_salary_min           numeric(12,2) DEFAULT NULL,
     p_salary_max           numeric(12,2) DEFAULT NULL,
     p_close_reason_id      smallint      DEFAULT NULL,
-    p_final_salary         numeric(12,2) DEFAULT NULL
+    p_final_salary         numeric(12,2) DEFAULT NULL,
+    p_competency_ids       smallint[]    DEFAULT NULL
 )
 RETURNS TABLE (
     message              varchar,
@@ -84,9 +91,12 @@ DECLARE
 BEGIN
     IF p_option = 'C' THEN
       BEGIN
-        IF p_client_id IS NULL OR p_position_name IS NULL
-           OR p_position_template_id IS NULL OR p_recruiter_id IS NULL
-           OR p_salary_min IS NULL OR p_salary_max IS NULL THEN
+        -- Las competencias salen de la lista o, si no viene, de la plantilla. Sin ninguna de
+        -- las dos no hay contra qué evaluar.
+        IF p_client_id IS NULL OR p_position_name IS NULL OR p_recruiter_id IS NULL
+           OR p_salary_min IS NULL OR p_salary_max IS NULL
+           OR (COALESCE(array_length(p_competency_ids, 1), 0) = 0
+               AND p_position_template_id IS NULL) THEN
             RETURN QUERY SELECT 'Required fields are missing.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
@@ -113,8 +123,9 @@ BEGIN
             RETURN;
         END IF;
 
-        IF NOT EXISTS (SELECT 1 FROM position_template pt
-                        WHERE pt.id = p_position_template_id AND pt.active) THEN
+        IF p_position_template_id IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM position_template pt
+             WHERE pt.id = p_position_template_id AND pt.active) THEN
             RETURN QUERY SELECT 'Unknown position template.'::varchar, 40001, NULL::integer,
                 NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
                 NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
@@ -135,6 +146,34 @@ BEGIN
             RETURN;
         END IF;
 
+        -- Mismas guardas que fn_vacancy_set_competencies, con sus mismos códigos: la lista que
+        -- llega al crear es la misma que después se edita en el detalle de la vacante.
+        IF COALESCE(array_length(p_competency_ids, 1), 0) > 0 THEN
+            -- Un elemento NULL haría que el NOT EXISTS de abajo no compare nada.
+            IF array_position(p_competency_ids, NULL) IS NOT NULL THEN
+                RETURN QUERY SELECT 'The list contains an empty entry.'::varchar, 40001,
+                    NULL::integer,
+                    NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                    NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                    NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                    NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+                RETURN;
+            END IF;
+
+            IF EXISTS (SELECT 1 FROM unnest(p_competency_ids) AS x
+                        WHERE NOT EXISTS (SELECT 1 FROM competency c WHERE c.id = x AND c.active))
+            THEN
+                RETURN QUERY SELECT
+                    'The list contains an unknown or inactive competency.'::varchar, 40401,
+                    NULL::integer,
+                    NULL::integer, NULL::varchar, NULL::varchar, NULL::smallint, NULL::varchar,
+                    NULL::integer, NULL::varchar, NULL::bigint, NULL::bigint,
+                    NULL::boolean, NULL::boolean, NULL::timestamptz, NULL::boolean,
+                    NULL::numeric, NULL::numeric, NULL::smallint, NULL::varchar, NULL::numeric, NULL::bigint;
+                RETURN;
+            END IF;
+        END IF;
+
         INSERT INTO vacancy (
             client_id, position_name, position_template_id, recruiter_id, created_by,
             salary_min, salary_max
@@ -145,12 +184,18 @@ BEGIN
         )
         RETURNING vacancy.id INTO v_new_id;
 
-        -- Snapshot of the template at this instant. Later template edits do not reach here.
-        INSERT INTO vacancy_competency (vacancy_id, competency_id)
-        SELECT v_new_id, ptc.competency_id
-          FROM position_template_competency ptc
-          JOIN competency c ON c.id = ptc.competency_id
-         WHERE ptc.position_template_id = p_position_template_id AND c.active;
+        IF COALESCE(array_length(p_competency_ids, 1), 0) > 0 THEN
+            -- DISTINCT: una lista con repetidos no debe chocar con la PK.
+            INSERT INTO vacancy_competency (vacancy_id, competency_id)
+            SELECT DISTINCT v_new_id, x FROM unnest(p_competency_ids) AS x;
+        ELSE
+            -- Snapshot of the template at this instant. Later template edits do not reach here.
+            INSERT INTO vacancy_competency (vacancy_id, competency_id)
+            SELECT v_new_id, ptc.competency_id
+              FROM position_template_competency ptc
+              JOIN competency c ON c.id = ptc.competency_id
+             WHERE ptc.position_template_id = p_position_template_id AND c.active;
+        END IF;
 
         -- Counted from what was actually copied, not from a prior SELECT: between a pre-count
         -- and the copy the template could be emptied, producing the very vacancy with zero
@@ -190,7 +235,7 @@ BEGIN
                    NULL::bigint
             FROM vacancy v
             JOIN client c ON c.id = v.client_id
-            JOIN position_template pt ON pt.id = v.position_template_id
+            LEFT JOIN position_template pt ON pt.id = v.position_template_id
             JOIN app_user u ON u.id = v.recruiter_id
             LEFT JOIN vacancy_close_reason vcr ON vcr.id = v.close_reason_id
             WHERE v.active AND v.id = p_id;
@@ -209,7 +254,7 @@ BEGIN
                    count(*) OVER ()
             FROM vacancy v
             JOIN client c ON c.id = v.client_id
-            JOIN position_template pt ON pt.id = v.position_template_id
+            LEFT JOIN position_template pt ON pt.id = v.position_template_id
             JOIN app_user u ON u.id = v.recruiter_id
             LEFT JOIN vacancy_close_reason vcr ON vcr.id = v.close_reason_id
             WHERE v.active
