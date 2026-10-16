@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Dapper;
+using Topgrading.Api.DTOs.Vacancy;
 using Topgrading.Api.Helpers;
 
 namespace Topgrading.Api.Tests.Integration;
@@ -210,13 +211,17 @@ public sealed class VacancyTests : IntegrationTest
         // Sin plantilla la vacante tiene que seguir apareciendo: el listado la unía con JOIN.
         var vacancy = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{created.Id}");
         Assert.Null(vacancy!.PositionTemplateId);
+        Assert.Null(vacancy.TemplateName);
+        Assert.Equal(4, vacancy.CompetencyCount);
         var list = await staff.GetFromJsonAsync<VacancyBody[]>($"/api/vacancy?clientId={clientId}");
         Assert.Contains(list!, v => v.Id == created.Id);
     }
 
     [Fact]
-    public async Task A_vacancy_without_competencies_or_template_is_rejected()
+    public async Task The_api_rejects_a_vacancy_without_competencies_or_template()
     {
+        // Lo frena el DTO, antes de llegar a la base: por eso se afirma sobre el campo del
+        // ModelState y no sólo el 400, que la función SQL también devolvería.
         var staff    = await ClientForAsync(RoleCode.Recruiter);
         var clientId = await CreateClientAsync(staff);
 
@@ -227,6 +232,45 @@ public sealed class VacancyTests : IntegrationTest
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ValidationBody>();
+        // Sin `errors` es que el 400 no salió de la validación del modelo.
+        Assert.NotNull(body?.Errors);
+        Assert.Contains(body!.Errors.Keys,
+            key => key.Equals(nameof(VacancyCreateDto.CompetencyIds), StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Theory]
+    // Ni lista ni plantilla: la guarda propia de la función, por si alguien la llama sin el DTO.
+    [InlineData("empty", 40001)]
+    // Un NULL dentro de la lista no llega por HTTP (no deserializa a short[]); es defensa en
+    // profundidad y sólo se alcanza llamando a la función.
+    [InlineData("null-element", 40001)]
+    // Un id que no existe cae en la misma rama que una competencia retirada.
+    [InlineData("unknown", 40401)]
+    public async Task The_function_rejects_an_unusable_competency_list_without_inserting(
+        string list, int expectedCode)
+    {
+        short?[] ids = list switch
+        {
+            "empty"        => [],
+            "null-element" => [1, null],
+            _              => [32000],
+        };
+
+        var staff       = await ClientForAsync(RoleCode.Recruiter);
+        var clientId    = await CreateClientAsync(staff);
+        var recruiterId = await AnyRecruiterIdAsync();
+
+        var code = await QuerySingleAsync<int>(
+            @"SELECT code FROM fn_crud_vacancy('C', p_client_id => @clientId,
+                  p_position_name => 'Puesto', p_recruiter_id => @recruiterId,
+                  p_salary_min => 5000, p_salary_max => 8000,
+                  p_competency_ids => @ids::smallint[])",
+            new { clientId, recruiterId, ids });
+
+        Assert.Equal(expectedCode, code);
+        Assert.Equal(0, await QuerySingleAsync<int>(
+            "SELECT count(*)::int FROM vacancy WHERE client_id = @clientId", new { clientId }));
     }
 
     [Fact]
@@ -234,9 +278,13 @@ public sealed class VacancyTests : IntegrationTest
     {
         var staff      = await ClientForAsync(RoleCode.Recruiter);
         var clientId   = await CreateClientAsync(staff);
+        // Nombre único y sin limpiar a propósito, como la plantilla vacía de arriba: queda
+        // inactiva, así que no entra en los tests que eligen `WHERE active` ni en el rango 1-50.
         var inactiveId = await QuerySingleAsync<short>(
             @"INSERT INTO competency (number, name, definition, category_id, active)
-              SELECT (SELECT max(number) + 1 FROM competency), 'Retirada', 'Definición.', cc.id, false
+              SELECT (SELECT max(number) + 1 FROM competency),
+                     'Retirada ' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8),
+                     'Definición.', cc.id, false
               FROM competency_category cc WHERE cc.name = 'Intelectual'
               RETURNING id");
 
@@ -246,9 +294,84 @@ public sealed class VacancyTests : IntegrationTest
             recruiterId = await AnyRecruiterIdAsync(), salaryMin = 5000m, salaryMax = 8000m
         });
 
+        // El código, no sólo el status: la web decide su mensaje por el 40401.
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.NotFound, problem!.ErrorCode);
         Assert.Equal(0, await QuerySingleAsync<int>(
             "SELECT count(*)::int FROM vacancy WHERE client_id = @clientId", new { clientId }));
+    }
+
+    [Fact]
+    public async Task With_both_a_list_and_a_template_the_list_wins_and_the_template_is_kept()
+    {
+        // Fija la precedencia: la plantilla queda como referencia, pero se evalúa lo elegido.
+        var staff      = await ClientForAsync(RoleCode.Recruiter);
+        var clientId   = await CreateClientAsync(staff);
+        var templateId = await QuerySingleAsync<short>(
+            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+        var chosen     = await QueryAsync<short>(
+            "SELECT id FROM competency WHERE active ORDER BY number LIMIT 2");
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto", positionTemplateId = templateId,
+            competencyIds = chosen, recruiterId = await AnyRecruiterIdAsync(),
+            salaryMin = 5000m, salaryMax = 8000m
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<CreatedBody>();
+        var vacancy = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{created!.Id}");
+        Assert.Equal(templateId, vacancy!.PositionTemplateId);
+        Assert.Equal(2, vacancy.CompetencyCount);
+    }
+
+    [Fact]
+    public async Task An_empty_list_with_a_template_copies_the_template()
+    {
+        var staff      = await ClientForAsync(RoleCode.Recruiter);
+        var clientId   = await CreateClientAsync(staff);
+        var templateId = await QuerySingleAsync<short>(
+            "SELECT id FROM position_template WHERE code = 'EXECUTIVE'");
+        var expected   = await QuerySingleAsync<int>(
+            @"SELECT count(*)::int FROM position_template_competency ptc
+              JOIN competency c ON c.id = ptc.competency_id
+              WHERE ptc.position_template_id = @templateId AND c.active", new { templateId });
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto", positionTemplateId = templateId,
+            competencyIds = Array.Empty<short>(), recruiterId = await AnyRecruiterIdAsync(),
+            salaryMin = 5000m, salaryMax = 8000m
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await response.Content.ReadFromJsonAsync<CreatedBody>();
+        var vacancy = await staff.GetFromJsonAsync<VacancyBody>($"/api/vacancy/{created!.Id}");
+        Assert.True(expected > 0);
+        Assert.Equal(expected, vacancy!.CompetencyCount);
+    }
+
+    [Fact]
+    public async Task More_than_sixty_competencies_are_rejected_like_in_the_detail_editor()
+    {
+        var staff    = await ClientForAsync(RoleCode.Recruiter);
+        var clientId = await CreateClientAsync(staff);
+
+        var response = await staff.PostAsJsonAsync("/api/vacancy", new
+        {
+            clientId, positionName = "Puesto",
+            competencyIds = Enumerable.Range(1, 61).Select(n => (short)n).ToArray(),
+            recruiterId = await AnyRecruiterIdAsync(), salaryMin = 5000m, salaryMax = 8000m
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<ValidationBody>();
+        // Sin `errors` es que el 400 no salió de la validación del modelo.
+        Assert.NotNull(body?.Errors);
+        Assert.Contains(body!.Errors.Keys,
+            key => key.Equals(nameof(VacancyCreateDto.CompetencyIds), StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]
@@ -1049,9 +1172,12 @@ public sealed class VacancyTests : IntegrationTest
 
     private sealed record CreatedBody(int Id, string Message);
     private sealed record VacancyBody(
-        int Id, string PositionName, short? PositionTemplateId, bool Open,
+        int Id, string PositionName, short? PositionTemplateId, string? TemplateName,
+        long CompetencyCount, bool Open,
         decimal SalaryMin, decimal SalaryMax,
         short? CloseReasonId, string? CloseReasonName, decimal? FinalSalary);
+    /// <summary>El 400 de validación del modelo: trae los campos, no un errorCode del registro.</summary>
+    private sealed record ValidationBody(Dictionary<string, string[]> Errors);
     private sealed record VacancyCompetencyBody(short CompetencyId, short Number, string Name, bool Scored);
     private sealed record CultureQuestionBody(int Id, string QuestionText, short SortOrder, bool Frozen);
 }
