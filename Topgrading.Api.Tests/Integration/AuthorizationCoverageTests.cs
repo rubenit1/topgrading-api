@@ -57,6 +57,23 @@ public sealed class AuthorizationCoverageTests : IntegrationTest
         ["FormController.Submit"]                = "CandidateOnly",
     };
 
+    /// <summary>
+    /// Las únicas acciones anónimas. Un <c>[AllowAnonymous]</c> nuevo abre la ruta al mundo entero
+    /// y saltea tanto la matriz como el bloqueo de cambio de contraseña: tiene que aparecer acá,
+    /// con su razón, o la prueba falla. Quitar uno también falla, para que la lista no envejezca.
+    /// </summary>
+    private static readonly Dictionary<string, string> Anonymous = new(StringComparer.Ordinal)
+    {
+        ["AuthController.Login"]          = "todavía no hay sesión",
+        ["AuthController.Refresh"]        = "la sesión viaja en la cookie, no en el token",
+        ["AuthController.ForgotPassword"] = "quien olvidó la contraseña no tiene sesión",
+        ["AuthController.ResetPassword"]  = "el token del correo es la credencial",
+        // Fotos: las pide un <img>, que no manda Authorization. Adentro exigen CANDIDATE_READ por
+        // la matriz o un token de foto firmado y de vida corta.
+        ["CandidateController.GetPhoto"]  = "foto: CANDIDATE_READ o token firmado, verificados adentro",
+        ["FormController.GetPhoto"]       = "foto: candidata dueña o token firmado, verificados adentro",
+    };
+
     private sealed record ActionInfo(string Key, bool Anonymous, IReadOnlyList<string> Policies);
 
     private static IReadOnlyList<ActionInfo> Actions() => typeof(MeController).Assembly.GetTypes()
@@ -85,7 +102,13 @@ public sealed class AuthorizationCoverageTests : IntegrationTest
         var offenders = new List<string>();
         foreach (var action in Actions())
         {
-            if (action.Anonymous) continue;
+            // Que sean exactamente las declaradas lo comprueba la prueba de abajo.
+            if (action.Anonymous && Anonymous.ContainsKey(action.Key)) continue;
+            if (action.Anonymous)
+            {
+                offenders.Add($"{action.Key}: [AllowAnonymous] fuera de la lista Anonymous");
+                continue;
+            }
 
             var permissions = action.Policies.Where(permCodes.Contains).ToList();
 
@@ -111,6 +134,14 @@ public sealed class AuthorizationCoverageTests : IntegrationTest
         }
 
         Assert.Empty(offenders);
+    }
+
+    [Fact]
+    public void The_anonymous_actions_are_exactly_the_declared_ones()
+    {
+        var actual = Actions().Where(a => a.Anonymous).Select(a => a.Key).Order(StringComparer.Ordinal);
+
+        Assert.Equal(Anonymous.Keys.Order(StringComparer.Ordinal), actual);
     }
 
     /// <summary>Una excepción de una acción que ya no existe es una puerta abierta esperando nombre.</summary>
