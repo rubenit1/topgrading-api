@@ -168,6 +168,10 @@ public sealed class ApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         await seedCmd.ExecuteNonQueryAsync();
     }
 
+    /// <summary>Texto de un script de <c>db/migration</c>, para pruebas que lo re-ejecutan.</summary>
+    public static string MigrationScript(string fileName) =>
+        File.ReadAllText(Path.Combine(FindMigrationDirectory(), fileName));
+
     /// <summary>Versioned scripts first (V001, V002, …), then repeatable ones (R__…).</summary>
     private static IEnumerable<string> MigrationFiles()
     {
