@@ -89,8 +89,9 @@ builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build())
-    .AddPolicy(AuthPolicy.AdminOnly,     p => p.RequireRole(RoleCode.Admin))
-    .AddPolicy(AuthPolicy.Staff,         p => p.RequireRole(RoleCode.Admin, RoleCode.Recruiter))
+    // Staff endpoints name a permission code (Constants/Perm.cs) as their policy; the provider
+    // builds it on demand. Only the candidate's own routes stay on a role: no permission
+    // represents "this is my form", and the handler never grants a permission to a CANDIDATE.
     .AddPolicy(AuthPolicy.CandidateOnly, p => p.RequireRole(RoleCode.Candidate));
 
 // ---------------------------------------------------------------- rate limiting

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Topgrading.Api.Constants;
 using Topgrading.Api.DTOs.PositionTemplate;
 using Topgrading.Api.Helpers;
 using Topgrading.Api.Repositories;
@@ -29,12 +30,19 @@ public sealed class CatalogController : ApiControllerBase
     };
 
     private readonly CatalogRepo _catalog;
+    private readonly IAuthorizationService _authorization;
 
-    public CatalogController(CatalogRepo catalog) => _catalog = catalog;
+    public CatalogController(CatalogRepo catalog, IAuthorizationService authorization)
+    {
+        _catalog       = catalog;
+        _authorization = authorization;
+    }
 
     /// <summary>
     /// Authorised per catalogue rather than per class: a blanket Staff policy would lock the
-    /// candidate out of the very lists their own wizard renders.
+    /// candidate out of the very lists their own wizard renders. The internal lists need
+    /// CATALOG_READ, which by role is exactly ADMIN + RECRUITER (the former "is staff" check),
+    /// evaluated by the same policy as every other endpoint so a per-user override applies here too.
     /// </summary>
     [HttpGet("{name}")]
     public async Task<ActionResult<IEnumerable<CatalogItemDto>>> Get(string name)
@@ -42,8 +50,8 @@ public sealed class CatalogController : ApiControllerBase
         var known = CandidateVisible.Contains(name) || StaffOnly.Contains(name);
         if (!known) return Problem(ErrorCode.NotFound, "Unknown catalog");
 
-        var isStaff = User.IsInRole(RoleCode.Admin) || User.IsInRole(RoleCode.Recruiter);
-        if (!isStaff && !CandidateVisible.Contains(name))
+        if (!CandidateVisible.Contains(name)
+            && !(await _authorization.AuthorizeAsync(User, Perm.CatalogRead)).Succeeded)
             return Problem(ErrorCode.NotFound, "Unknown catalog");
 
         return Ok(await _catalog.ListCatalogAsync(name.ToUpperInvariant()));

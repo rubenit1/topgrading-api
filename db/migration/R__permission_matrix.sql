@@ -66,7 +66,7 @@ INSERT INTO tmp_permission_decl (code, name, description, category, sort_order) 
     -- Catálogos
     ('CATALOG_READ',              'Ver catálogos',                      'Permite consultar clientes, plantillas de puestos y competencias.',       'Catálogos',                 1),
     ('CLIENT_MANAGE',             'Crear y editar empresas',            'Permite dar de alta clientes y editar su información de contacto.',       'Catálogos',                 2),
-    ('CATALOG_MANAGE',            'Administrar competencias y puestos', 'Permite crear/editar competencias, preguntas y plantillas de puestos.',   'Catálogos',                 3),
+    ('CATALOG_MANAGE',            'Administrar competencias y puestos', 'Permite crear/editar competencias, preguntas, plantillas de puestos y universidades.', 'Catálogos', 3),
 
     -- Usuarios y seguridad
     ('USER_READ',                 'Ver usuarios',                       'Permite consultar la lista de usuarios del sistema.',                     'Usuarios y Seguridad',      1),

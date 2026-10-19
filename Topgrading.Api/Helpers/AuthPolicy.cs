@@ -1,13 +1,12 @@
 namespace Topgrading.Api.Helpers;
 
 /// <summary>
-/// Named authorization policies. Endpoints reference these constants, never role strings,
-/// so a rename cannot silently open access.
+/// Named role policies. Staff endpoints do not use these: they name a permission code from
+/// <c>Constants/Perm.cs</c>, so access follows the role matrix plus per-user overrides.
+/// AdminOnly and Staff were removed on purpose — a new endpoint must pick a permission.
 /// </summary>
 public static class AuthPolicy
 {
-    public const string AdminOnly     = nameof(AdminOnly);
-    public const string Staff         = nameof(Staff);      // Admin + Recruiter
     public const string CandidateOnly = nameof(CandidateOnly);
 }
 

@@ -274,4 +274,77 @@ public sealed class PermissionTests : IntegrationTest
         var responses = await Task.WhenAll(task1, task2);
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
     }
+
+    // ---------------------------------------------------------------- endpoints que eran por rol
+
+    private async Task GrantAsync(HttpClient admin, int userId, string code, bool granted)
+    {
+        var permId = await QuerySingleAsync<short>("SELECT id FROM permission WHERE code = @code", new { code });
+        var saved  = await admin.PutAsJsonAsync($"/api/user/{userId}/permissions",
+            new SaveUserPermissionsDto([new SavePermissionOverrideDto(permId, granted)]));
+        saved.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>
+    /// Las escrituras de universidades eran AdminOnly: ninguna excepción por usuario las movía.
+    /// Ahora piden CATALOG_MANAGE, así que concederlo a una reclutadora la habilita, y con ella
+    /// también la vista de inactivas.
+    /// </summary>
+    [Fact]
+    public async Task University_writes_follow_catalog_manage_not_the_role()
+    {
+        var admin = await AdminClientAsync();
+        var (recruiter, recruiterId) = await RecruiterWithIdAsync();
+
+        var before = await recruiter.PostAsJsonAsync("/api/university", new { name = $"U {Guid.NewGuid():N}"[..20] });
+        Assert.Equal(HttpStatusCode.Forbidden, before.StatusCode);
+
+        await GrantAsync(admin, recruiterId, Perm.CatalogManage, true);
+
+        var name  = $"U {Guid.NewGuid():N}"[..20];
+        var after = await recruiter.PostAsJsonAsync("/api/university", new { name });
+        Assert.Equal(HttpStatusCode.Created, after.StatusCode);
+        var id = (await after.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+
+        (await recruiter.DeleteAsync($"/api/university/{id}")).EnsureSuccessStatusCode();
+        var inactive = await recruiter.GetAsync($"/api/university/{id}?includeInactive=true");
+        Assert.Equal(HttpStatusCode.OK, inactive.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_admin_without_catalog_manage_cannot_write_universities_nor_see_inactive_ones()
+    {
+        var admin = await AdminClientAsync();
+        var (target, targetId) = await AdminWithIdAsync();
+
+        var name    = $"U {Guid.NewGuid():N}"[..20];
+        var created = await admin.PostAsJsonAsync("/api/university", new { name });
+        var id      = (await created.Content.ReadFromJsonAsync<CreatedBody>())!.Id;
+        (await admin.DeleteAsync($"/api/university/{id}")).EnsureSuccessStatusCode();
+
+        await GrantAsync(admin, targetId, Perm.CatalogManage, false);
+
+        var write = await target.PostAsJsonAsync("/api/university", new { name = $"U {Guid.NewGuid():N}"[..20] });
+        Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
+
+        // Pedir inactivas sin el permiso es como no pedirlas: la desactivada no aparece.
+        var hidden = await target.GetAsync($"/api/university/{id}?includeInactive=true");
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+    }
+
+    /// <summary>Las listas internas del catálogo eran "es staff" por rol; ahora CATALOG_READ.</summary>
+    [Fact]
+    public async Task Internal_catalogs_follow_catalog_read()
+    {
+        var admin = await AdminClientAsync();
+        var (recruiter, recruiterId) = await RecruiterWithIdAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await recruiter.GetAsync("/api/catalog/FLAG_TYPE")).StatusCode);
+
+        await GrantAsync(admin, recruiterId, Perm.CatalogRead, false);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await recruiter.GetAsync("/api/catalog/FLAG_TYPE")).StatusCode);
+        // Las que comparte con el candidato siguen abiertas.
+        Assert.Equal(HttpStatusCode.OK, (await recruiter.GetAsync("/api/catalog/EDUCATION_LEVEL")).StatusCode);
+    }
 }
