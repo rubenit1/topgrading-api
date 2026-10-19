@@ -71,10 +71,26 @@ public sealed class MeTests : IntegrationTest
         Assert.Equal(effective.Order(StringComparer.Ordinal).ToArray(), me.Permissions);
     }
 
+    /// <summary>
+    /// Con la matriz por defecto un candidato no tiene permisos, así que sin la excepción de abajo
+    /// esta prueba pasaría aunque /me no filtrara nada. Se le da una concesión por usuario: la
+    /// función SQL la cuenta, pero el handler nunca la honra para un CANDIDATE, y /me tampoco.
+    /// </summary>
     [Fact]
-    public async Task Candidate_gets_its_role_and_no_permissions()
+    public async Task Candidate_gets_its_role_and_no_permissions_even_with_a_grant()
     {
-        var me = await ReadMeAsync(await ClientForAsync(RoleCode.Candidate));
+        var adminId     = await SeedUserAsync(RoleCode.Admin);
+        var candidateId = await SeedUserAsync(RoleCode.Candidate);
+        await ExecuteAsync(
+            @"INSERT INTO user_permission (app_user_id, permission_id, granted, assigned_by)
+              SELECT @candidateId, id, true, @adminId FROM permission WHERE code = @code",
+            new { candidateId, adminId, code = Perm.CandidateRead });
+
+        // Premisa: la fuente de permisos sí lo ve. Si no, la prueba no probaría el filtro.
+        Assert.Contains(Perm.CandidateRead, await QueryAsync<string>(
+            "SELECT permission_code FROM fn_user_get_effective_permissions(@candidateId)", new { candidateId }));
+
+        var me = await ReadMeAsync(_fixture.CreateClientFor(RoleCode.Candidate, candidateId));
 
         Assert.Equal(RoleCode.Candidate, me.Role);
         Assert.Empty(me.Permissions);
