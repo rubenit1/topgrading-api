@@ -45,3 +45,16 @@ public sealed record ResetPasswordDto
     [Required, MinLength(PasswordService.MinimumPasswordLength), MaxLength(128)]
     public string NewPassword { get; init; } = string.Empty;
 }
+
+/// <summary>
+/// Respuesta de <c>GET /api/auth/me</c>: lo que la web necesita para decidir qué mostrar.
+/// <see cref="Permissions"/> son los permisos efectivos (rol + excepciones por usuario), los
+/// mismos que evalúa la API, ordenados alfabéticamente. Sin datos sensibles a propósito.
+/// </summary>
+public sealed record MeResponseDto
+{
+    public string                FullName           { get; init; } = string.Empty;
+    public string                Role               { get; init; } = string.Empty;
+    public bool                  MustChangePassword { get; init; }
+    public IReadOnlyList<string> Permissions        { get; init; } = [];
+}

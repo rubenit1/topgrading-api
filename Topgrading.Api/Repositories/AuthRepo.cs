@@ -19,6 +19,9 @@ public sealed record LoginRow(
     short     FailedLoginCount,
     DateTime? LockedUntil);
 
+/// <summary>Lo que el usuario ve de sí mismo en <c>GET /api/auth/me</c>; sin hash ni correo.</summary>
+public sealed record ProfileRow(string FullName, string RoleCode, bool MustChangePassword);
+
 public sealed record RotateResult(string? Message, int? Code, int? AppUserId, bool ReuseDetected);
 public sealed record ResetTokenResult(string? Message, int? Code, int? AppUserId, string? FullName);
 public sealed record ConsumeResult(string? Message, int? Code, int? AppUserId);
@@ -43,6 +46,15 @@ public sealed class AuthRepo
         using var conn = Open();
         return await conn.QueryFirstOrDefaultAsync<LoginRow>(
             "SELECT * FROM fn_auth_get_login_by_id(@userId)", new { userId });
+    }
+
+    /// <summary>Null para una cuenta inexistente o desactivada.</summary>
+    public async Task<ProfileRow?> GetProfileAsync(int userId)
+    {
+        using var conn = Open();
+        return await conn.QueryFirstOrDefaultAsync<ProfileRow>(
+            "SELECT full_name, role_code, must_change_password FROM fn_auth_get_profile(@userId)",
+            new { userId });
     }
 
     public async Task RegisterLoginResultAsync(int userId, bool success, short maxAttempts, short baseMinutes)

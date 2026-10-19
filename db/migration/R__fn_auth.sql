@@ -429,3 +429,22 @@ BEGIN
     RETURN QUERY SELECT 'OK'::varchar, NULL::integer;
 END;
 $$;
+
+-- ---------------------------------------------------------------- own profile
+-- What GET /api/auth/me shows the caller about themselves. Deliberately narrower than
+-- fn_auth_get_login_by_id: no hash, no e-mail, no lockout counters — nothing the web needs to
+-- decide what to render. Zero rows for an unknown or deactivated account.
+CREATE OR REPLACE FUNCTION fn_auth_get_profile(p_id integer)
+RETURNS TABLE (
+    full_name            varchar,
+    role_code            varchar,
+    must_change_password boolean
+)
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT u.full_name, r.code, u.must_change_password
+    FROM app_user u
+    JOIN role r ON r.id = u.role_id
+    WHERE u.id = p_id AND u.active;
+$$;

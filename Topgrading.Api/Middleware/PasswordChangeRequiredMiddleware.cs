@@ -26,6 +26,9 @@ public sealed class PasswordChangeRequiredMiddleware
     {
         "/api/auth/change-password",
         "/api/auth/logout",
+        // Sólo lectura del propio perfil: lo mismo que ya devuelven login y refresh en este
+        // estado, más los permisos. Sin esto la web no podría saber que debe pedir el cambio.
+        "/api/auth/me",
         "/api/auth/refresh",
         "/health"
     };
