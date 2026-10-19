@@ -17,10 +17,14 @@ public sealed class PermissionMatrixTests : IntegrationTest
 
     public PermissionMatrixTests(ApiFixture fixture) : base(fixture) { }
 
-    private async Task RunScriptAsync()
+    /// <summary>Corre el script y devuelve los NOTICE que emitió: lo que queda en el log del pipeline.</summary>
+    private async Task<IReadOnlyList<string>> RunScriptAsync()
     {
+        var notices = new List<string>();
         using var connection = _fixture.OpenConnection();
+        connection.Notice += (_, e) => notices.Add(e.Notice.MessageText);
         await connection.ExecuteAsync(ApiFixture.MigrationScript(Script));
+        return notices;
     }
 
     private sealed record PermissionRow(short Id, string Code, string Name, string? Description,
@@ -54,7 +58,8 @@ public sealed class PermissionMatrixTests : IntegrationTest
         var permissions = await PermissionsAsync();
         var pairs       = await RolePairsAsync();
 
-        await RunScriptAsync();
+        // Sin nada que corregir, el log del despliegue queda limpio.
+        Assert.Empty(await RunScriptAsync());
 
         // Mismos ids incluidos: un upsert que borrara y reinsertara cambiaría los ids y con
         // ellos las excepciones por usuario que los referencian.
@@ -91,6 +96,45 @@ public sealed class PermissionMatrixTests : IntegrationTest
 
         Assert.Equal(permissions, await PermissionsAsync());
         Assert.Equal(pairs, await RolePairsAsync());
+    }
+
+    /// <summary>
+    /// Cada fila que el script agrega, borra o retira queda en el log del pipeline. Sin esto, un
+    /// acceso perdido o ganado en un despliegue no lo vería nadie hasta que alguien se quejara.
+    /// </summary>
+    [Fact]
+    public async Task Every_change_it_makes_is_logged_as_a_notice()
+    {
+        await RunScriptAsync();
+
+        await ExecuteAsync(
+            @"INSERT INTO role_permission (role_id, permission_id)
+              SELECT r.id, p.id FROM role r, permission p
+               WHERE r.code = 'RECRUITER' AND p.code = 'USER_MANAGE';
+              DELETE FROM role_permission rp USING role r, permission p
+               WHERE rp.role_id = r.id AND rp.permission_id = p.id
+                 AND r.code = 'ADMIN' AND p.code = 'REPORT_READ';
+              INSERT INTO permission (code, name, category) VALUES ('ZZ_NO_DECLARADO', 'x', 'x');");
+
+        try
+        {
+            var notices = await RunScriptAsync();
+
+            Assert.Equal(
+                [
+                    "R__permission_matrix: permiso retirado (active = false): ZZ_NO_DECLARADO",
+                    "R__permission_matrix: role_permission agregado: ADMIN -> REPORT_READ",
+                    "R__permission_matrix: role_permission borrado: RECRUITER -> USER_MANAGE",
+                ],
+                notices);
+            Assert.False(await QuerySingleAsync<bool>(
+                "SELECT active FROM permission WHERE code = 'ZZ_NO_DECLARADO'"));
+        }
+        finally
+        {
+            // Nadie lo referencia; se borra para no dejar un permiso inactivo a las demás pruebas.
+            await ExecuteAsync("DELETE FROM permission WHERE code = 'ZZ_NO_DECLARADO'");
+        }
     }
 
     [Fact]

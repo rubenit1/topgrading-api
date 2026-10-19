@@ -46,6 +46,10 @@ jobs:
             -url="${{ secrets.FLYWAY_URL }}" -user="${{ secrets.FLYWAY_USER }}" \
             -password="${{ secrets.FLYWAY_PASSWORD }}" -connectRetries=5 info
 
+      # R__permission_matrix.sql lleva ${flyway:timestamp} para correr en cada `migrate` y dejar la
+      # matriz de permisos como la declara (sus NOTICE de abajo dicen qué cambió). Para Flyway
+      # queda siempre "pendiente": un `flyway validate` aparte que se agregue acá necesita
+      # -ignoreMigrationPatterns='*:pending' o fallará en cada despliegue.
       - name: Aplicarlas
         run: |
           docker run --rm -v "$PWD/db/migration:/flyway/sql:ro" flyway/flyway:11-alpine \

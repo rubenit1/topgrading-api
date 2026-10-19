@@ -19,11 +19,16 @@
 -- cambiar el reparto de un rol es editar este archivo. Si algún día la API lo escribe, el
 -- borrado de sobrantes de abajo deshará esos cambios en cada despliegue: hay que quitarlo antes.
 --
+-- Todo permiso nuevo y todo cambio de reparto se declara ACÁ, nunca en una migración V: esta
+-- R__ corre después de todas las V en cada despliegue y desharía lo que una V agregue o quite.
+--
 -- Constantes en Topgrading.Api/Constants/Perm.cs. Una prueba compara ambos en los dos sentidos.
 --
 -- Orden Flyway: las R__ corren después de todas las V, así que las tablas de V015 ya existen.
 -- Flyway re-ejecuta una R__ sólo cuando cambia su checksum; el marcador de abajo cambia en cada
 -- `migrate`, así que este script corre en cada despliegue y deshace cualquier cambio manual.
+-- Consecuencia: para Flyway esta R__ siempre está "pendiente". Un `flyway validate` suelto
+-- fallaría por eso; necesita -ignoreMigrationPatterns='*:pending'. `migrate` no se ve afectado.
 -- Ejecutado: ${flyway:timestamp}
 --
 -- Error codes returned: none. Pure DML. Un código de rol o de permiso mal escrito en la
@@ -140,13 +145,61 @@ ON CONFLICT (code) DO UPDATE
        sort_order  = EXCLUDED.sort_order,
        active      = true;
 
--- Retirado, no borrado: ver la cabecera.
+-- Retirado, no borrado: ver la cabecera. Cada cambio sale como NOTICE en el log del pipeline:
+-- un permiso que se apaga es un acceso que alguien pierde, y eso no puede pasar en silencio.
+DO $$
+DECLARE
+    v record;
+BEGIN
+    FOR v IN
+        SELECT p.code FROM permission p
+         WHERE p.active
+           AND NOT EXISTS (SELECT 1 FROM tmp_permission_decl d WHERE d.code = p.code)
+         ORDER BY p.code
+    LOOP
+        RAISE NOTICE 'R__permission_matrix: permiso retirado (active = false): %', v.code;
+    END LOOP;
+END;
+$$;
+
 UPDATE permission p
    SET active = false
  WHERE p.active
    AND NOT EXISTS (SELECT 1 FROM tmp_permission_decl d WHERE d.code = p.code);
 
 -- ---------------------------------------------------------------- reparto por rol
+-- Lo que se agrega y lo que se quita, fila por fila, como NOTICE antes de hacerlo. En un
+-- despliegue normal no sale ninguno; si sale, alguien cambió el reparto (acá o a mano en la base).
+
+DO $$
+DECLARE
+    v record;
+BEGIN
+    FOR v IN
+        SELECT d.role_code, d.permission_code
+          FROM tmp_role_permission_decl d
+          JOIN role r       ON r.code = d.role_code
+          JOIN permission p ON p.code = d.permission_code
+         WHERE NOT EXISTS (SELECT 1 FROM role_permission rp
+                            WHERE rp.role_id = r.id AND rp.permission_id = p.id)
+         ORDER BY 1, 2
+    LOOP
+        RAISE NOTICE 'R__permission_matrix: role_permission agregado: % -> %', v.role_code, v.permission_code;
+    END LOOP;
+
+    FOR v IN
+        SELECT r.code AS role_code, p.code AS permission_code
+          FROM role_permission rp
+          JOIN role r       ON r.id = rp.role_id
+          JOIN permission p ON p.id = rp.permission_id
+         WHERE NOT EXISTS (SELECT 1 FROM tmp_role_permission_decl d
+                            WHERE d.role_code = r.code AND d.permission_code = p.code)
+         ORDER BY 1, 2
+    LOOP
+        RAISE NOTICE 'R__permission_matrix: role_permission borrado: % -> %', v.role_code, v.permission_code;
+    END LOOP;
+END;
+$$;
 
 INSERT INTO role_permission (role_id, permission_id)
 SELECT r.id, p.id
