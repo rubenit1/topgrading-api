@@ -117,6 +117,11 @@ $$;
 -- password and they never chose one of their own), so enrolling them in silence would leave the
 -- process waiting on someone who cannot open it. They get a fresh temporary password, mailed
 -- once, to the address already on the account (never to the one typed in this request).
+-- `person_created` se agregó al resultado: la pantalla tiene que saber si la persona tipeada se
+-- creó o si el DPI ya era de alguien, y `credentials_needed` dejó de responder eso desde que una
+-- cuenta existente puede recibir un acceso nuevo. Cambiar las columnas de salida exige DROP.
+DROP FUNCTION IF EXISTS fn_candidate_enrol(varchar, varchar, varchar, integer, varchar, timestamptz, integer);
+
 CREATE OR REPLACE FUNCTION fn_candidate_enrol(
     p_national_id   varchar,
     p_full_name     varchar,
@@ -132,11 +137,13 @@ RETURNS TABLE (
     candidate_id       integer,
     application_id     integer,
     app_user_id        integer,
-    credentials_needed boolean
+    credentials_needed boolean,
+    person_created     boolean
 )
 LANGUAGE plpgsql
 AS $$
 DECLARE
+    v_reset_code   integer;
     v_candidate    candidate%ROWTYPE;
     v_user_id      integer;
     v_role_id      smallint;
@@ -154,13 +161,13 @@ BEGIN
        OR p_full_name IS NULL OR btrim(p_full_name) = ''
        OR p_email IS NULL OR btrim(p_email) = '' OR p_vacancy_id IS NULL THEN
         RETURN QUERY SELECT 'Required fields are missing.'::varchar, 40001,
-            NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+            NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
         RETURN;
     END IF;
 
     IF p_national_id !~ '^\d{13}$' THEN
         RETURN QUERY SELECT 'Invalid national ID.'::varchar, 40001,
-            NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+            NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
         RETURN;
     END IF;
 
@@ -170,7 +177,7 @@ BEGIN
 
     IF v_depto < 1 OR v_depto > 22 OR v_muni < 1 OR v_muni > v_max_munis[v_depto] THEN
         RETURN QUERY SELECT 'Invalid national ID.'::varchar, 40001,
-            NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+            NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
         RETURN;
     END IF;
 
@@ -185,20 +192,20 @@ BEGIN
 
     IF (v_sum % 11) <> v_check_digit THEN
         RETURN QUERY SELECT 'Invalid national ID.'::varchar, 40001,
-            NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+            NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
         RETURN;
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_vacancy_id AND v.active) THEN
         RETURN QUERY SELECT 'Vacancy not found.'::varchar, 40401,
-            NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+            NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
         RETURN;
     END IF;
 
     -- Enrolling into a closed process would create work nobody is going to look at.
     IF NOT EXISTS (SELECT 1 FROM vacancy v WHERE v.id = p_vacancy_id AND v.open) THEN
         RETURN QUERY SELECT 'That vacancy is closed.'::varchar, 42202,
-            NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+            NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
         RETURN;
     END IF;
 
@@ -219,7 +226,7 @@ BEGIN
         -- Changing contact details is its own operation, audited and session-revoking.
         IF NOT EXISTS (SELECT 1 FROM app_user u WHERE u.id = v_user_id AND u.active) THEN
             RETURN QUERY SELECT 'That candidate''s account is deactivated.'::varchar, 42203,
-                v_candidate.id, NULL::integer, v_user_id, false;
+                v_candidate.id, NULL::integer, v_user_id, false, false;
             RETURN;
         END IF;
 
@@ -238,7 +245,7 @@ BEGIN
     ELSE
         IF EXISTS (SELECT 1 FROM app_user u WHERE lower(u.email) = lower(btrim(p_email))) THEN
             RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40906,
-                NULL::integer, NULL::integer, NULL::integer, NULL::boolean;
+                NULL::integer, NULL::integer, NULL::integer, NULL::boolean, NULL::boolean;
             RETURN;
         END IF;
 
@@ -262,7 +269,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM application a
                 WHERE a.candidate_id = v_candidate.id AND a.vacancy_id = p_vacancy_id) THEN
         RETURN QUERY SELECT 'This candidate is already enrolled in that vacancy.'::varchar, 40901,
-            v_candidate.id, NULL::integer, v_user_id, false;
+            v_candidate.id, NULL::integer, v_user_id, false, false;
         RETURN;
     END IF;
 
@@ -274,12 +281,18 @@ BEGIN
     -- After the duplicate check on purpose: a rejected enrolment must not touch the password.
     -- Same operation as an admin reset (new hash, forced change, expiry, sessions revoked and a
     -- credential_delivery row), so the account ends up in the state the e-mail describes.
+    -- Si el reinicio fallara, la inscripción no puede quedar a medias diciendo que mandó un acceso
+    -- que no existe: se aborta y se deshace todo, la inscripción incluida.
     IF v_reissue THEN
-        PERFORM 1 FROM fn_auth_admin_reset_password(v_user_id, p_password_hash, p_expires_at, p_actor_id);
+        SELECT r.code INTO v_reset_code
+          FROM fn_auth_admin_reset_password(v_user_id, p_password_hash, p_expires_at, p_actor_id) r;
+        IF v_reset_code IS NOT NULL THEN
+            RAISE EXCEPTION 'fn_candidate_enrol: credential reissue failed with code %', v_reset_code;
+        END IF;
     END IF;
 
     RETURN QUERY SELECT 'Candidate enrolled.'::varchar, NULL::integer,
-        v_candidate.id, v_new_app, v_user_id, (v_new_person OR v_reissue);
+        v_candidate.id, v_new_app, v_user_id, (v_new_person OR v_reissue), v_new_person;
 END;
 $$;
 

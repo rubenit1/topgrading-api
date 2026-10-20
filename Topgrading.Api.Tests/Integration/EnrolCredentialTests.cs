@@ -27,6 +27,9 @@ public sealed class EnrolCredentialTests : IntegrationTest
     {
         public ConcurrentQueue<Sent> Credentials { get; } = new();
 
+        /// <summary>Simula un SMTP caído. Sin reintentos: es el error que el mailer no reintenta.</summary>
+        public bool Fail { get; set; }
+
         public Task SendEmailAsync(string to, string subject, string htmlBody, CancellationToken ct = default)
             => Task.CompletedTask;
 
@@ -36,6 +39,7 @@ public sealed class EnrolCredentialTests : IntegrationTest
         public Task SendCandidateCredentialsAsync(string toEmail, string candidateName,
             string temporaryPassword, string positionName, CancellationToken ct = default)
         {
+            if (Fail) throw new EmailNotConfiguredException();
             Credentials.Enqueue(new Sent(toEmail, candidateName, temporaryPassword));
             return Task.CompletedTask;
         }
@@ -45,10 +49,21 @@ public sealed class EnrolCredentialTests : IntegrationTest
             => Task.CompletedTask;
     }
 
-    private sealed record EnrolResult(int CandidateId, int ApplicationId, bool CredentialsSent);
+    private sealed record EnrolResult(
+        int CandidateId, int ApplicationId, bool IsNewPerson, string FullName,
+        bool CredentialsIssued, bool CredentialsSent);
     private sealed record CreateResult(int CandidateId, bool CredentialsSent);
 
     /// <summary>Un host propio con el buzón de prueba, para no tocar el SMTP del resto.</summary>
+    private int _staffId;
+
+    private Task<int> ResentAuditsAsync(int candidateId) =>
+        QuerySingleAsync<int>(
+            @"SELECT count(*)::int FROM audit_event
+               WHERE action = @action AND entity_name = @entity AND entity_id = @candidateId
+                 AND app_user_id = @staffId",
+            new { action = AuditAction.CredentialsResent, entity = AuditEntity.Candidate, candidateId, staffId = _staffId });
+
     private async Task<(WebApplicationFactory<Program> Host, HttpClient Staff, RecordingEmail Mail)> HostAsync()
     {
         var mail = new RecordingEmail();
@@ -60,8 +75,9 @@ public sealed class EnrolCredentialTests : IntegrationTest
             }));
 
         var staff = host.CreateClient();
+        _staffId = await SeedUserAsync(RoleCode.Recruiter);
         staff.DefaultRequestHeaders.Authorization =
-            (await ClientForAsync(RoleCode.Recruiter)).DefaultRequestHeaders.Authorization;
+            _fixture.CreateClientFor(RoleCode.Recruiter, _staffId).DefaultRequestHeaders.Authorization;
         return (host, staff, mail);
     }
 
@@ -108,6 +124,8 @@ public sealed class EnrolCredentialTests : IntegrationTest
         var body = (await enrolled.Content.ReadFromJsonAsync<EnrolResult>())!;
 
         Assert.False(body.CredentialsSent);
+        Assert.False(body.CredentialsIssued);
+        Assert.False(body.IsNewPerson);
         Assert.Single(mail.Credentials);
         Assert.Equal(hash, await PasswordHashAsync(created.CandidateId));
     }
@@ -122,9 +140,15 @@ public sealed class EnrolCredentialTests : IntegrationTest
 
         var enrolled = await EnrolAsync(staff, NewValidDpi(), email, vacancyId);
         Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
+        var body = (await enrolled.Content.ReadFromJsonAsync<EnrolResult>())!;
 
+        Assert.True(body.IsNewPerson);
+        Assert.True(body.CredentialsIssued);
+        Assert.True(body.CredentialsSent);
         var sent = Assert.Single(mail.Credentials);
         Assert.Equal(email, sent.To);
+        // Una cuenta nueva no es un reenvío: no se audita como tal.
+        Assert.Equal(0, await ResentAuditsAsync(body.CandidateId));
     }
 
     [Fact]
@@ -147,7 +171,12 @@ public sealed class EnrolCredentialTests : IntegrationTest
         Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
         var body = (await enrolled.Content.ReadFromJsonAsync<EnrolResult>())!;
 
+        // La persona ya existía: no se creó la tipeada, pero sí se le mandó un acceso nuevo.
+        Assert.False(body.IsNewPerson);
+        Assert.True(body.CredentialsIssued);
         Assert.True(body.CredentialsSent);
+        Assert.Equal("Ana López", body.FullName);
+        Assert.Equal(1, await ResentAuditsAsync(created.CandidateId));
         Assert.Equal(2, mail.Credentials.Count);
         Assert.NotEqual(expiredHash, await PasswordHashAsync(created.CandidateId));
 
@@ -188,7 +217,11 @@ public sealed class EnrolCredentialTests : IntegrationTest
 
         var enrolled = await EnrolAsync(staff, dpi, "attacker@evil.example", vacancyId, "Nombre Falso");
         Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
-        Assert.True((await enrolled.Content.ReadFromJsonAsync<EnrolResult>())!.CredentialsSent);
+        var body = (await enrolled.Content.ReadFromJsonAsync<EnrolResult>())!;
+        Assert.True(body.CredentialsSent);
+        Assert.False(body.IsNewPerson);
+        // El nombre que vuelve es el guardado: la pantalla tiene que mostrar a quién se inscribió.
+        Assert.Equal("Ana López", body.FullName);
 
         // Dos correos: el del alta y el de esta inscripción. Sin el segundo, mirar el último
         // estaría mirando el del alta y la prueba pasaría sin regeneración alguna.
@@ -223,6 +256,7 @@ public sealed class EnrolCredentialTests : IntegrationTest
         Assert.False(body.CredentialsSent);
         Assert.Single(mail.Credentials);
         Assert.Equal("propia", await PasswordHashAsync(created.CandidateId));
+        Assert.Equal(0, await ResentAuditsAsync(created.CandidateId));
     }
 
     [Fact]
@@ -297,5 +331,64 @@ public sealed class EnrolCredentialTests : IntegrationTest
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
         Assert.Single(mail.Credentials);
         Assert.Equal(hash, await PasswordHashAsync(candidateId));
+    }
+
+    [Fact]
+    public async Task A_failed_email_is_reported_as_not_sent()
+    {
+        // Si el SMTP falla, la contraseña existe pero no le llegó a nadie. Decir "le llegó" deja a
+        // la reclutadora sin saber que tiene que reenviarlo.
+        var (host, staff, mail) = await HostAsync();
+        using var _ = host;
+        var vacancyId = await SeedVacancyAsync(staff);
+        mail.Fail = true;
+
+        var enrolled = await EnrolAsync(staff, NewValidDpi(), NewEmail(), vacancyId);
+        Assert.Equal(HttpStatusCode.OK, enrolled.StatusCode);
+        var body = (await enrolled.Content.ReadFromJsonAsync<EnrolResult>())!;
+
+        Assert.True(body.IsNewPerson);
+        Assert.True(body.CredentialsIssued);
+        Assert.False(body.CredentialsSent);
+    }
+
+    [Fact]
+    public async Task If_the_reset_fails_the_whole_enrolment_is_undone()
+    {
+        // El reinicio no puede fallar en silencio: la inscripción quedaría hecha y la API diría que
+        // mandó un acceso que nunca se guardó. Se fuerza el fallo reemplazando la función de reinicio
+        // dentro de una transacción propia, que al deshacerse se lleva también el reemplazo.
+        var staff = await StaffClientAsync();
+        var vacancyId = await SeedVacancyAsync(staff);
+        var dpi = NewValidDpi();
+        var email = NewEmail();
+
+        var created = await CreateAsync(staff, dpi, email);
+        await ExpireTemporaryPasswordAsync(created.CandidateId);
+        var hash = await PasswordHashAsync(created.CandidateId);
+
+        using (var connection = _fixture.OpenConnection())
+        using (var tx = connection.BeginTransaction())
+        {
+            await Dapper.SqlMapper.ExecuteAsync(connection, @"
+                CREATE OR REPLACE FUNCTION fn_auth_admin_reset_password(
+                    p_target_id integer, p_new_hash varchar, p_expires_at timestamptz, p_actor_id integer)
+                RETURNS TABLE (message varchar, code integer) LANGUAGE sql AS
+                $$ SELECT 'User not found.'::varchar, 40401 $$;", transaction: tx);
+
+            var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+                Dapper.SqlMapper.QueryAsync(connection,
+                    @"SELECT * FROM fn_candidate_enrol(@dpi, 'Ana López', @email, @vacancyId,
+                                                       'nuevo-hash', now() + interval '3 days', 1)",
+                    new { dpi, email, vacancyId }, transaction: tx));
+            Assert.Contains("credential reissue failed", error.MessageText);
+            tx.Rollback();
+        }
+
+        var applications = await QuerySingleAsync<int>(
+            "SELECT count(*)::int FROM application WHERE candidate_id = @id AND vacancy_id = @vacancyId",
+            new { id = created.CandidateId, vacancyId });
+        Assert.Equal(0, applications);
+        Assert.Equal(hash, await PasswordHashAsync(created.CandidateId));
     }
 }

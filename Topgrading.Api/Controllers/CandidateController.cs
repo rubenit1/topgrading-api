@@ -162,7 +162,10 @@ public sealed class CandidateController : ApiControllerBase
         var result = new ProcMsg(row.Message, row.Code);
         if (!Succeeded(result)) return Problem(result);
 
-        var credentialsSent = row.CredentialsNeeded;
+        // La lectura de siempre, con el nombre y el correo guardados: para alguien que ya existía
+        // es lo único cierto, porque la inscripción ignora lo que se escribió en el formulario.
+        var contact = await _repo.GetAsync(row.CandidateId!.Value);
+        var credentialsSent = false;
         if (row.CredentialsNeeded)
         {
             // Credentials also go out to an existing account that never signed in and whose
@@ -172,18 +175,28 @@ public sealed class CandidateController : ApiControllerBase
             // For a brand-new person both are the same value. There is no fallback to the
             // request on purpose: the function just made the row active, so a miss is a bug, and
             // a bug must not decide where a password goes.
-            var contact = await _repo.GetAsync(row.CandidateId!.Value);
             if (contact is null)
             {
                 _logger.LogError("Candidate {CandidateId} vanished before its credentials were mailed", row.CandidateId);
-                credentialsSent = false;
             }
             else
             {
                 _logger.LogInformation("Candidate account {CandidateId} credentials issued on enrolment", row.CandidateId);
-                await _mailer.SendCandidateAsync(
+                // Lo que se informa es si el correo salió, no si se generó la contraseña: decirle
+                // a la reclutadora "le llegó" cuando el SMTP falló la deja sin saber que hay que
+                // reenviarlo. El fallo ya queda en credential_delivery.
+                credentialsSent = await _mailer.SendCandidateAsync(
                     row.AppUserId!.Value, contact.Email, contact.FullName, credential.Plain,
                     "el proceso de selección");
+            }
+
+            // Para una persona que ya existía esto es un reinicio de su contraseña, igual que
+            // "Reenviar acceso", y queda en la auditoría con el mismo nombre.
+            if (!row.PersonCreated)
+            {
+                await _auth.WriteAuditAsync(
+                    CurrentUserId, AuditAction.CredentialsResent, AuditEntity.Candidate,
+                    row.CandidateId, ClientIp);
             }
         }
 
@@ -194,9 +207,12 @@ public sealed class CandidateController : ApiControllerBase
         return Ok(new EnrolResultDto
         {
             CandidateId     = row.CandidateId!.Value,
-            ApplicationId   = row.ApplicationId!.Value,
-            CredentialsSent = credentialsSent,
-            Message         = row.Message ?? string.Empty
+            ApplicationId     = row.ApplicationId!.Value,
+            IsNewPerson       = row.PersonCreated,
+            FullName          = contact?.FullName ?? string.Empty,
+            CredentialsIssued = row.CredentialsNeeded,
+            CredentialsSent   = credentialsSent,
+            Message           = row.Message ?? string.Empty
         });
     }
 

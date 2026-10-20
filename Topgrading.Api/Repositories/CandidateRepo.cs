@@ -8,7 +8,7 @@ public sealed record ContactUpdateRow(string? Message, int? Code, bool EmailChan
 
 public sealed record EnrolRow(
     string? Message, int? Code, int? CandidateId, int? ApplicationId,
-    int? AppUserId, bool CredentialsNeeded);
+    int? AppUserId, bool CredentialsNeeded, bool PersonCreated);
 
 /// <summary>
 /// What `fn_candidate_create` returns. Has its own type because pool registration does not

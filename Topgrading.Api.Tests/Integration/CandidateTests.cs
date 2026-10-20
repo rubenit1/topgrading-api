@@ -47,11 +47,16 @@ public sealed class CandidateTests : IntegrationTest
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         var body = await response.Content.ReadFromJsonAsync<EnrolBody>();
-        Assert.True(body!.CredentialsSent);
+        Assert.True(body!.IsNewPerson);
+        Assert.True(body.CredentialsIssued);
+        Assert.Equal("Ana López", body.FullName);
+        // Este host no tiene SMTP: la contraseña se generó pero el correo no salió, y la
+        // respuesta lo dice en vez de afirmar que llegó.
+        Assert.False(body.CredentialsSent);
 
         // The generated password never leaves the server.
         Assert.Equal(
-            new[] { "applicationId", "candidateId", "credentialsSent", "message" },
+            new[] { "applicationId", "candidateId", "credentialsIssued", "credentialsSent", "fullName", "isNewPerson", "message" },
             await PropertyNamesAsync(response));
 
         var account = await QuerySingleAsync<(bool MustChange, DateTime? Expires)>(
@@ -81,7 +86,8 @@ public sealed class CandidateTests : IntegrationTest
 
         Assert.Equal(one.CandidateId, two.CandidateId);
         Assert.NotEqual(one.ApplicationId, two.ApplicationId);
-        Assert.False(two.CredentialsSent);
+        Assert.False(two.CredentialsIssued);
+        Assert.False(two.IsNewPerson);
         Assert.Equal(hashAfterFirst, await PasswordHashAsync(one.CandidateId));
 
         var applications = await QuerySingleAsync<int>(
@@ -1035,7 +1041,7 @@ public sealed class CandidateTests : IntegrationTest
 
 
 
-    private sealed record EnrolBody(int CandidateId, int ApplicationId, bool CredentialsSent, string Message);
+    private sealed record EnrolBody(int CandidateId, int ApplicationId, bool IsNewPerson, string FullName, bool CredentialsIssued, bool CredentialsSent, string Message);
     private sealed record CreateCandidateBody(int CandidateId, bool CredentialsSent, string Message);
     private sealed record CandidateBody(int Id, string? NationalId, string FullName, string Email);
     private sealed record CandidateListBody(int Id, string? NationalIdLast4, string FullName, string Email);

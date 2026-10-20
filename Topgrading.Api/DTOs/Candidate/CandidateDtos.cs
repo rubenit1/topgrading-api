@@ -73,15 +73,21 @@ public sealed record UpdateContactDto
 
 /// <summary>
 /// The generated password is absent on purpose — it only ever travels by e-mail.
-/// <see cref="CredentialsSent"/> is false for a returning candidate, who keeps the account
-/// and the password they already have.
+/// Tres preguntas distintas que la pantalla tiene que poder contestar por separado:
+/// <see cref="IsNewPerson"/>, si se creó la persona tipeada o el DPI ya era de alguien (en ese caso
+/// <see cref="FullName"/> es el nombre guardado, no el escrito); <see cref="CredentialsIssued"/>,
+/// si se generó una contraseña (persona nueva, o existente que nunca entró y con la temporal
+/// vencida); y <see cref="CredentialsSent"/>, si el correo con esa contraseña de verdad salió.
 /// </summary>
 public sealed record EnrolResultDto
 {
-    public int    CandidateId     { get; init; }
-    public int    ApplicationId   { get; init; }
-    public bool   CredentialsSent { get; init; }
-    public string Message         { get; init; } = string.Empty;
+    public int    CandidateId       { get; init; }
+    public int    ApplicationId     { get; init; }
+    public bool   IsNewPerson       { get; init; }
+    public string FullName          { get; init; } = string.Empty;
+    public bool   CredentialsIssued { get; init; }
+    public bool   CredentialsSent   { get; init; }
+    public string Message           { get; init; } = string.Empty;
 }
 
 public sealed record CreateCandidateDto
