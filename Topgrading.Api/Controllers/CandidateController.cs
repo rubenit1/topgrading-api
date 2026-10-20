@@ -162,12 +162,29 @@ public sealed class CandidateController : ApiControllerBase
         var result = new ProcMsg(row.Message, row.Code);
         if (!Succeeded(result)) return Problem(result);
 
+        var credentialsSent = row.CredentialsNeeded;
         if (row.CredentialsNeeded)
         {
-            _logger.LogInformation("Candidate account {CandidateId} created", row.CandidateId);
-            await _mailer.SendCandidateAsync(
-                row.AppUserId!.Value, dto.Email, dto.FullName, credential.Plain,
-                "el proceso de selección");
+            // Credentials also go out to an existing account that never signed in and whose
+            // temporary password expired. Enrolment ignores the name and e-mail typed for someone
+            // who already exists, so the password must travel to the address on the account:
+            // sending it to `dto.Email` would hand a stranger's account to whoever knows the DPI.
+            // For a brand-new person both are the same value. There is no fallback to the
+            // request on purpose: the function just made the row active, so a miss is a bug, and
+            // a bug must not decide where a password goes.
+            var contact = await _repo.GetAsync(row.CandidateId!.Value);
+            if (contact is null)
+            {
+                _logger.LogError("Candidate {CandidateId} vanished before its credentials were mailed", row.CandidateId);
+                credentialsSent = false;
+            }
+            else
+            {
+                _logger.LogInformation("Candidate account {CandidateId} credentials issued on enrolment", row.CandidateId);
+                await _mailer.SendCandidateAsync(
+                    row.AppUserId!.Value, contact.Email, contact.FullName, credential.Plain,
+                    "el proceso de selección");
+            }
         }
 
         await _auth.WriteAuditAsync(
@@ -178,7 +195,7 @@ public sealed class CandidateController : ApiControllerBase
         {
             CandidateId     = row.CandidateId!.Value,
             ApplicationId   = row.ApplicationId!.Value,
-            CredentialsSent = row.CredentialsNeeded,
+            CredentialsSent = credentialsSent,
             Message         = row.Message ?? string.Empty
         });
     }

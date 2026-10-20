@@ -67,7 +67,8 @@ public sealed class CandidateRepo
 
     /// <summary>
     /// Finds or creates the person and enrols them in one call.
-    /// <c>CredentialsNeeded</c> is true only when the account was just created.
+    /// <c>CredentialsNeeded</c> is true when the account was just created, or when it never got
+    /// past its first sign-in and the temporary password expired (it gets a fresh one).
     /// </summary>
     public async Task<EnrolRow> EnrolAsync(
         EnrolCandidateDto dto, string passwordHash, DateTime expiresAt, int actorId)

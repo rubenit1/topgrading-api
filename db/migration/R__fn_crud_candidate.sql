@@ -110,8 +110,13 @@ $$;
 -- vacancy. Splitting it would let a candidate exist with no process, or race two recruiters
 -- into two accounts for the same person.
 --
--- `credentials_needed` tells the API whether to generate and mail a password: it is true only
--- when the account was just created, so a returning candidate keeps the one they already have.
+-- `credentials_needed` tells the API whether to generate and mail a password. It is true when
+-- the account was just created, so a returning candidate keeps the one they already have, and
+-- in one more case: an existing account that never got past its first sign-in and whose
+-- temporary password already expired. That person has no way in (the login refuses an expired
+-- password and they never chose one of their own), so enrolling them in silence would leave the
+-- process waiting on someone who cannot open it. They get a fresh temporary password, mailed
+-- once, to the address already on the account (never to the one typed in this request).
 CREATE OR REPLACE FUNCTION fn_candidate_enrol(
     p_national_id   varchar,
     p_full_name     varchar,
@@ -137,6 +142,7 @@ DECLARE
     v_role_id      smallint;
     v_new_app      integer;
     v_new_person   boolean := false;
+    v_reissue      boolean := false;
     v_owner        integer;
     v_depto        integer;
     v_muni         integer;
@@ -221,6 +227,14 @@ BEGIN
             UPDATE candidate SET active = true, updated_at = now(), updated_by = p_actor_id
              WHERE id = v_candidate.id;
         END IF;
+
+        -- must_change_password with an expiry in the past is exactly "never signed in and the
+        -- temporary password ran out": changing the password clears both columns.
+        SELECT COALESCE(u.must_change_password
+                        AND u.password_expires_at IS NOT NULL
+                        AND u.password_expires_at <= now(), false)
+          INTO v_reissue
+          FROM app_user u WHERE u.id = v_user_id;
     ELSE
         IF EXISTS (SELECT 1 FROM app_user u WHERE lower(u.email) = lower(btrim(p_email))) THEN
             RETURN QUERY SELECT 'That e-mail belongs to another account.'::varchar, 40906,
@@ -257,8 +271,15 @@ BEGIN
       FROM application_status s WHERE s.code = 'INVITED'
     RETURNING application.id INTO v_new_app;
 
+    -- After the duplicate check on purpose: a rejected enrolment must not touch the password.
+    -- Same operation as an admin reset (new hash, forced change, expiry, sessions revoked and a
+    -- credential_delivery row), so the account ends up in the state the e-mail describes.
+    IF v_reissue THEN
+        PERFORM 1 FROM fn_auth_admin_reset_password(v_user_id, p_password_hash, p_expires_at, p_actor_id);
+    END IF;
+
     RETURN QUERY SELECT 'Candidate enrolled.'::varchar, NULL::integer,
-        v_candidate.id, v_new_app, v_user_id, v_new_person;
+        v_candidate.id, v_new_app, v_user_id, (v_new_person OR v_reissue);
 END;
 $$;
 
