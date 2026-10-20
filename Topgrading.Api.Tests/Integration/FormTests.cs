@@ -297,10 +297,39 @@ public sealed class FormTests : IntegrationTest
         await AssertOverlapRefusedAsync(later);
 
         // Two jobs still held at once: refused, even when the second began this very month.
-        var thisMonth = DateOnly.FromDateTime(DateTime.Today);
+        // "This month" is the database's, not this machine's: in another time zone, near midnight
+        // on the last day, the two disagree and the save would fail as a future date instead.
+        var thisMonth = await QuerySingleAsync<DateOnly>("SELECT CURRENT_DATE");
         var current = await client.PutAsJsonAsync(
             $"/api/form/{applicationId}/jobs/3", JobBetween(thisMonth.Year, thisMonth.Month, null, null));
         await AssertOverlapRefusedAsync(current);
+    }
+
+    [Fact]
+    public async Task A_job_still_held_covers_the_whole_current_month()
+    {
+        // Month precision. With "today" as the end of an open job, a job that started and ended
+        // this month would slip past it on the first day of the month.
+        var (expected, actual) = await QuerySingleAsync<(DateOnly, DateOnly)>(
+            """
+            SELECT (date_trunc('month', CURRENT_DATE) + interval '1 month')::date,
+                   fn_form_open_job_end()
+            """);
+
+        Assert.Equal(expected, actual);
+        Assert.Equal(1, actual.Day);
+    }
+
+    [Fact]
+    public async Task A_job_that_wraps_around_a_saved_one_is_refused()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, JobBetween(2022, 1, 2024, 1));
+
+        var wide = await client.PutAsJsonAsync(
+            $"/api/form/{applicationId}/jobs/2", JobBetween(2020, 1, 2025, 1));
+
+        await AssertOverlapRefusedAsync(wide);
     }
 
     [Fact]
