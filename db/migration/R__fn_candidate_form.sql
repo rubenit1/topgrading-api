@@ -12,6 +12,7 @@
 --   40902  application already submitted (write refused)
 --   42201  business rule failed (incomplete TORC supervisor details; cannot submit with
 --          missing required sections)
+--   42204  the job's dates overlap another job already in the history
 --
 -- A closed vacancy is NOT a distinct code: it answers 40401, so the candidate cannot probe it.
 
@@ -347,6 +348,17 @@ BEGIN
 END;
 $$;
 
+-- Where a job still held ends, for the overlap rule: the first day of next month, so an open job
+-- covers the current month. Day precision (today) would let a job started this month slip past
+-- an open one on the first of the month. The wizard mirrors this in lib/validation/jobOverlap.ts.
+CREATE OR REPLACE FUNCTION fn_form_open_job_end()
+RETURNS date
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT (date_trunc('month', CURRENT_DATE) + interval '1 month')::date;
+$$;
+
 -- One job page. Dates are validated here and not only at submit, so the candidate is corrected
 -- while the page is in front of them rather than five pages later.
 CREATE OR REPLACE FUNCTION fn_form_save_job(
@@ -371,6 +383,7 @@ AS $$
 DECLARE
     v_app  integer;
     v_code integer;
+    v_other smallint;
 BEGIN
     SELECT g.application_id, g.code INTO v_app, v_code
       FROM fn_form_writable_application(p_application_id, p_candidate_id) g;
@@ -432,6 +445,27 @@ BEGIN
     -- both ways: 30 real days can read as two months, 58 days as one.
     p_start_date := date_trunc('month', p_start_date)::date;
     p_end_date   := date_trunc('month', p_end_date)::date;
+
+    -- Two jobs at the same time are refused (the owner's rule: nobody holds two jobs in the same
+    -- dates). Month precision, half-open: they overlap when each one starts before the other
+    -- ends, so leaving in June and starting the next job in June is allowed, it is how people
+    -- change employers. A job still held runs through the current month. The slot being saved
+    -- is excluded, so correcting a job is never compared with its own previous version.
+    -- The application row is locked by fn_form_writable_application, so two tabs saving
+    -- different slots cannot both pass this check.
+    SELECT j.sort_order INTO v_other
+      FROM job j
+     WHERE j.application_id = p_application_id
+       AND j.sort_order <> p_sort_order
+       AND j.start_date < COALESCE(p_end_date, fn_form_open_job_end())
+       AND p_start_date < COALESCE(j.end_date, fn_form_open_job_end())
+     ORDER BY j.sort_order
+     LIMIT 1;
+
+    IF v_other IS NOT NULL THEN
+        RETURN QUERY SELECT format('Those dates overlap job %s.', v_other)::varchar, 42204;
+        RETURN;
+    END IF;
 
     INSERT INTO job (application_id, sort_order, company_name, position_name, start_date, end_date,
                      monthly_salary, leaving_reason_code, supervisor_rating_code,
@@ -580,6 +614,22 @@ AS $$
      WHERE EXISTS (SELECT 1 FROM application a
                     WHERE a.id = p_application_id AND a.candidate_id = p_candidate_id AND a.active)
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.application_id = p_application_id)
+
+    UNION ALL
+    -- 1b. Overlapping jobs. A save refuses them (42204), but a history saved before
+    -- the rule may still hold a pair: it cannot be sent until one of the two is corrected, so
+    -- what is submitted always passes the same rule a save does. One line per pair.
+    SELECT ('Las fechas de «' || a.position_name || ' en ' || a.company_name || '» y «'
+            || b.position_name || ' en ' || b.company_name
+            || '» se superponen. Corrija una de las dos.')::varchar
+      FROM job a
+      JOIN job b ON b.application_id = a.application_id AND b.sort_order > a.sort_order
+     WHERE a.application_id = p_application_id
+       AND a.start_date < COALESCE(b.end_date, fn_form_open_job_end())
+       AND b.start_date < COALESCE(a.end_date, fn_form_open_job_end())
+       AND EXISTS (SELECT 1 FROM application app
+                    WHERE app.id = p_application_id AND app.candidate_id = p_candidate_id
+                      AND app.active)
 
     UNION ALL
     -- 2. Required education levels (e.g. Diversificado)

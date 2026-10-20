@@ -50,6 +50,11 @@ public static class ErrorCode
     public const int VacancyClosed            = 42202; // the process is closed: no writes against it
     public const int TargetAccountDeactivated = 42203; // that person's account is no longer active
 
+    // Split out of BusinessRule: the wizard has to put this one next to the dates of the job that
+    // collides and name the other job, which it cannot do from a code shared with a missing
+    // supervisor phone.
+    public const int JobDatesOverlap = 42204; // the job's dates overlap another job in the history
+
     // 429 — rate limiting
     public const int ResendRateLimited = 42901; // too many credential resends in window
 

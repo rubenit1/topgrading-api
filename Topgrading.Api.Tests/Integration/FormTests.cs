@@ -235,6 +235,138 @@ public sealed class FormTests : IntegrationTest
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    // ---------------------------------------------------------------- overlapping jobs
+    // The owner's rule: "si ingreso un trabajo de junio 2024 a junio 2026 y después otro de agosto
+    // 2025 a 2026, que no me deje". Month precision; sharing the month of the change is allowed.
+
+    private static SaveJobBody JobBetween(int fromYear, int fromMonth, int? toYear, int? toMonth) =>
+        ValidJob() with
+        {
+            StartDate         = new DateOnly(fromYear, fromMonth, 1),
+            EndDate           = toYear is { } y ? new DateOnly(y, toMonth!.Value, 1) : null,
+            LeavingReasonCode = toYear is null ? "N" : "A",
+        };
+
+    private static async Task AssertOverlapRefusedAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+
+        var problem = await response.Content.ReadFromJsonAsync<ProblemBody>();
+        Assert.Equal(ErrorCode.JobDatesOverlap, problem!.ErrorCode);
+    }
+
+    [Fact]
+    public async Task A_second_job_inside_the_dates_of_the_first_is_refused_and_not_stored()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, JobBetween(2024, 6, 2026, 6));
+
+        var response = await client.PutAsJsonAsync(
+            $"/api/form/{applicationId}/jobs/2", JobBetween(2025, 8, 2026, 8));
+
+        await AssertOverlapRefusedAsync(response);
+
+        var stored = await QuerySingleAsync<int>(
+            "SELECT count(*) FROM job WHERE application_id = @applicationId", new { applicationId });
+        Assert.Equal(1, stored);
+    }
+
+    [Fact]
+    public async Task Leaving_one_job_and_starting_the_next_in_the_same_month_is_allowed()
+    {
+        // Nobody changes employers on the first of the month: ending in June and starting in
+        // June is the ordinary case, not two jobs at once.
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, JobBetween(2024, 6, 2026, 6));
+
+        await SaveJobAsync(client, applicationId, 2, JobBetween(2026, 6, null, null));
+    }
+
+    [Fact]
+    public async Task A_job_still_held_runs_to_today_and_collides_with_a_later_one()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, JobBetween(2024, 6, null, null));
+
+        // Ended long ago, before the open job started: fine.
+        await SaveJobAsync(client, applicationId, 2, JobBetween(2020, 1, 2024, 6));
+
+        // Inside the stretch the open job still covers: refused.
+        var later = await client.PutAsJsonAsync(
+            $"/api/form/{applicationId}/jobs/3", JobBetween(2025, 8, 2026, 2));
+        await AssertOverlapRefusedAsync(later);
+
+        // Two jobs still held at once: refused, even when the second began this very month.
+        var thisMonth = DateOnly.FromDateTime(DateTime.Today);
+        var current = await client.PutAsJsonAsync(
+            $"/api/form/{applicationId}/jobs/3", JobBetween(thisMonth.Year, thisMonth.Month, null, null));
+        await AssertOverlapRefusedAsync(current);
+    }
+
+    [Fact]
+    public async Task Correcting_a_saved_job_is_not_compared_with_itself_but_still_with_the_rest()
+    {
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await SaveJobAsync(client, applicationId, 1, JobBetween(2018, 1, 2020, 1));
+        await SaveJobAsync(client, applicationId, 2, JobBetween(2020, 1, 2023, 1));
+
+        // Same slot, same dates, another company name: its own old row is not a collision.
+        await SaveJobAsync(client, applicationId, 2,
+            JobBetween(2020, 1, 2023, 1) with { CompanyName = "Nombre corregido" });
+        // Same slot, wider dates that still touch only its own old row: fine.
+        await SaveJobAsync(client, applicationId, 2, JobBetween(2020, 1, 2023, 6));
+
+        // Moving job 1 into the dates of job 2 is refused, and job 1 keeps what it had.
+        var moved = await client.PutAsJsonAsync(
+            $"/api/form/{applicationId}/jobs/1", JobBetween(2018, 1, 2021, 1));
+        await AssertOverlapRefusedAsync(moved);
+
+        var end = await QuerySingleAsync<DateOnly>(
+            "SELECT end_date FROM job WHERE application_id = @applicationId AND sort_order = 1",
+            new { applicationId });
+        Assert.Equal(new DateOnly(2020, 1, 1), end);
+    }
+
+    [Fact]
+    public async Task An_overlap_saved_before_the_rule_blocks_the_submit_until_one_job_is_corrected()
+    {
+        // Histories saved before the rule are not touched: the rows stay as they were. But the
+        // form cannot be sent with them, and editing either job means fixing its dates.
+        var (client, applicationId, _) = await SeedCandidateAsync();
+        await FinishRequirementsAsync(client, applicationId);
+
+        await ExecuteAsync(
+            """
+            INSERT INTO job (application_id, sort_order, company_name, position_name, start_date,
+                             end_date, monthly_salary, leaving_reason_code, supervisor_rating_code,
+                             supervisor_name, supervisor_title, supervisor_phone)
+            VALUES (@applicationId, 1, 'Banco X', 'Analista', '2024-06-01', '2026-06-01', 5000, 'A', '5',
+                    'Jefe', 'Gerente', '5555-5555'),
+                   (@applicationId, 2, 'Tienda Y', 'Cajero', '2025-08-01', '2026-08-01', 4000, 'A', '4',
+                    'Jefa', 'Supervisora', '5555-5556')
+            """,
+            new { applicationId });
+
+        var review = await client.GetFromJsonAsync<ReviewBody>($"/api/form/{applicationId}");
+        Assert.False(review!.CanSubmit);
+        var blocker = Assert.Single(review.Blockers);
+        Assert.Contains("«Analista en Banco X» y «Cajero en Tienda Y» se superponen", blocker);
+
+        var submit = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, submit.StatusCode);
+
+        // Re-saving job 2 as it was is refused: it still collides with job 1.
+        var unchanged = await client.PutAsJsonAsync(
+            $"/api/form/{applicationId}/jobs/2", JobBetween(2025, 8, 2026, 8));
+        await AssertOverlapRefusedAsync(unchanged);
+
+        // Corrected to start the month job 1 ended: saved, and the form can go.
+        await SaveJobAsync(client, applicationId, 2, JobBetween(2026, 6, 2026, 8));
+
+        var sent = await client.PostAsync($"/api/form/{applicationId}/submit", content: null);
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+    }
+
     [Fact]
     public async Task A_future_date_is_refused_by_the_database_even_if_the_dto_lets_it_through()
     {

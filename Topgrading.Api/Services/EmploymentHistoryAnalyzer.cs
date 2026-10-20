@@ -59,8 +59,10 @@ public static class EmploymentHistoryAnalyzer
     }
 
     /// <summary>
-    /// Jobs whose dates overlap. These only warn: two jobs at once can be perfectly legitimate,
-    /// so the recruiter is told to ask rather than the candidate being blocked from submitting.
+    /// Jobs whose dates overlap. Since the owner asked for it, saving such a pair is refused
+    /// (<c>fn_form_save_job</c>, code 42204) and an old pair blocks the submit, so a new submission
+    /// no longer carries this flag. It stays for the forms submitted before the rule: their stored
+    /// flags are history and the Snapshot keeps showing them.
     /// </summary>
     public static IReadOnlyList<DateOverlap> FindOverlaps(IEnumerable<JobPeriod> jobs, DateOnly today)
     {
