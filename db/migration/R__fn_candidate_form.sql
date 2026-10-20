@@ -348,15 +348,49 @@ BEGIN
 END;
 $$;
 
--- Where a job still held ends, for the overlap rule: the first day of next month, so an open job
--- covers the current month. Day precision (today) would let a job started this month slip past
--- an open one on the first of the month. The wizard mirrors this in lib/validation/jobOverlap.ts.
-CREATE OR REPLACE FUNCTION fn_form_open_job_end()
+-- The overlap rule, in one place: fn_form_save_job and fn_form_blockers both call it, so a save
+-- and a submit can never disagree about what counts as two jobs at once. The wizard mirrors it in
+-- lib/validation/jobOverlap.ts.
+--
+--   * Month precision, like the form. Every date goes through date_trunc, stored ones too: rows
+--     saved before the dates were normalised can carry a day other than the 1st.
+--   * Half-open: two jobs overlap when each starts before the other ends, so leaving in June and
+--     starting the next job in June is allowed, it is how people change employers.
+--   * A job still held runs through the current month: its end is the 1st of next month. Day
+--     precision (today) would let a job started this month slip past an open one on the 1st.
+--   * "Today" is Guatemala's, like the reporting view and the candidate's own phone. The server
+--     clock is UTC, six hours ahead: on the evening of the last day of a month it already reads
+--     the next one, and the save would disagree with the wizard.
+--
+-- p_today exists for the tests: the rule can be checked on the 1st and on the last day of a month
+-- without waiting for the calendar.
+DROP FUNCTION IF EXISTS fn_form_open_job_end();
+
+DROP FUNCTION IF EXISTS fn_form_business_today();
+
+CREATE OR REPLACE FUNCTION fn_form_business_today(p_now timestamptz DEFAULT now())
 RETURNS date
 LANGUAGE sql
 STABLE
 AS $$
-    SELECT (date_trunc('month', CURRENT_DATE) + interval '1 month')::date;
+    SELECT (p_now AT TIME ZONE 'America/Guatemala')::date;
+$$;
+
+CREATE OR REPLACE FUNCTION fn_form_jobs_overlap(
+    p_a_start date,
+    p_a_end   date,
+    p_b_start date,
+    p_b_end   date,
+    p_today   date DEFAULT fn_form_business_today()
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT date_trunc('month', p_a_start)
+             < COALESCE(date_trunc('month', p_b_end), date_trunc('month', p_today) + interval '1 month')
+       AND date_trunc('month', p_b_start)
+             < COALESCE(date_trunc('month', p_a_end), date_trunc('month', p_today) + interval '1 month');
 $$;
 
 -- One job page. Dates are validated here and not only at submit, so the candidate is corrected
@@ -447,18 +481,26 @@ BEGIN
     p_end_date   := date_trunc('month', p_end_date)::date;
 
     -- Two jobs at the same time are refused (the owner's rule: nobody holds two jobs in the same
-    -- dates). Month precision, half-open: they overlap when each one starts before the other
-    -- ends, so leaving in June and starting the next job in June is allowed, it is how people
-    -- change employers. A job still held runs through the current month. The slot being saved
-    -- is excluded, so correcting a job is never compared with its own previous version.
+    -- dates; see fn_form_jobs_overlap). The slot being saved is excluded, so correcting a job is
+    -- never compared with its own previous version.
+    --
+    -- Nor is a job whose dates did not change. A history saved before the rule can hold an old
+    -- pair, and the wizard only leaves a job page through "save and continue": checking an
+    -- untouched job 1 against a bad job 2 refused job 1 and the candidate never reached job 2 to
+    -- fix it. The pending item in fn_form_blockers still stops the submit until one is corrected.
+    --
     -- The application row is locked by fn_form_writable_application, so two tabs saving
     -- different slots cannot both pass this check.
     SELECT j.sort_order INTO v_other
       FROM job j
      WHERE j.application_id = p_application_id
        AND j.sort_order <> p_sort_order
-       AND j.start_date < COALESCE(p_end_date, fn_form_open_job_end())
-       AND p_start_date < COALESCE(j.end_date, fn_form_open_job_end())
+       AND fn_form_jobs_overlap(p_start_date, p_end_date, j.start_date, j.end_date)
+       AND NOT EXISTS (SELECT 1 FROM job same
+                        WHERE same.application_id = p_application_id
+                          AND same.sort_order = p_sort_order
+                          AND date_trunc('month', same.start_date) = p_start_date
+                          AND date_trunc('month', same.end_date) IS NOT DISTINCT FROM p_end_date)
      ORDER BY j.sort_order
      LIMIT 1;
 
@@ -625,8 +667,7 @@ AS $$
       FROM job a
       JOIN job b ON b.application_id = a.application_id AND b.sort_order > a.sort_order
      WHERE a.application_id = p_application_id
-       AND a.start_date < COALESCE(b.end_date, fn_form_open_job_end())
-       AND b.start_date < COALESCE(a.end_date, fn_form_open_job_end())
+       AND fn_form_jobs_overlap(a.start_date, a.end_date, b.start_date, b.end_date)
        AND EXISTS (SELECT 1 FROM application app
                     WHERE app.id = p_application_id AND app.candidate_id = p_candidate_id
                       AND app.active)

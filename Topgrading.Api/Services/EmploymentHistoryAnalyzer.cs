@@ -89,7 +89,11 @@ public static class EmploymentHistoryAnalyzer
         return overlaps;
     }
 
-    /// <summary>More than one job left open. Normally there is exactly one, or none.</summary>
+    /// <summary>
+    /// More than one job left open. Normally there is exactly one, or none. Two jobs still held
+    /// always overlap, so since the overlap rule a new submission cannot carry this flag either;
+    /// like <see cref="FindOverlaps"/>, it stays for the forms submitted before the rule.
+    /// </summary>
     public static IReadOnlyList<short> FindMultipleCurrent(IEnumerable<JobPeriod> jobs)
     {
         var current = jobs.Where(j => j.IsCurrent).Select(j => j.SortOrder).OrderBy(o => o).ToList();
